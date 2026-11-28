@@ -1,0 +1,8 @@
+{
+  "name": "Remix Valora Film",
+  "description": "Website katalog dan pemutar film serta serial Valora Film yang terintegrasi langsung dengan runtime provider ValoraFilm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

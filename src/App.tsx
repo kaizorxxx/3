@@ -1,0 +1,434 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppShell } from './components/layout/AppShell';
+import { AdminModerationPage } from './pages/AdminModerationPage';
+import { CastReceiverPage } from './pages/CastReceiverPage';
+import { CatalogPage } from './pages/CatalogPage';
+import { DetailPage } from './pages/DetailPage';
+import { DownloadsPage } from './pages/DownloadsPage';
+import { HomePage } from './pages/HomePage';
+import { MyListPage } from './pages/MyListPage';
+import { SearchPage } from './pages/SearchPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { WatchPage } from './pages/WatchPage';
+import { providerAdapter } from './services/providerAdapter';
+import { useValoraLibrary } from './stores/libraryStore';
+import { normalizeCastCode } from './types/cast';
+import type {
+  AppRoute,
+  ModerationStatus,
+  ProviderSummary,
+  RuntimeStatus,
+} from './types/valora';
+
+function resolveInitialRoute(): AppRoute {
+  if (typeof window === 'undefined') return { view: 'home' };
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('cast')) {
+    const rawCode = params.get('cast') || '';
+    const normalized = normalizeCastCode(rawCode);
+    return {
+      view: 'cast-receiver',
+      code: normalized.length >= 4 ? normalized : undefined,
+    };
+  }
+  return { view: 'home' };
+}
+
+export default function App() {
+  const [routeStack, setRouteStack] = useState<AppRoute[]>(() => [resolveInitialRoute()]);
+  const currentRoute = routeStack[routeStack.length - 1];
+
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
+  const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [refreshingRuntime, setRefreshingRuntime] = useState(true);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const [savedItemVerdicts, setSavedItemVerdicts] = useState<
+    Record<string, { allowed: boolean; status: ModerationStatus }>
+  >({});
+
+  const library = useValoraLibrary();
+
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 3500);
+  }, []);
+
+  // Revalidate client-stored Watch History, Watchlist, and Downloads against backend moderation
+  useEffect(() => {
+    const uniqueMap = new Map<string, { provider: string; link: string }>();
+    for (const item of library.watchlist) {
+      uniqueMap.set(`${item.provider}::${item.link}`, {
+        provider: item.provider,
+        link: item.link,
+      });
+    }
+    for (const item of library.continueWatching) {
+      uniqueMap.set(`${item.provider}::${item.contentLink}`, {
+        provider: item.provider,
+        link: item.contentLink,
+      });
+    }
+    for (const item of library.downloads) {
+      uniqueMap.set(`${item.provider}::${item.contentLink}`, {
+        provider: item.provider,
+        link: item.contentLink,
+      });
+    }
+
+    const items = Array.from(uniqueMap.values()).slice(0, 200);
+    if (items.length === 0) {
+      setSavedItemVerdicts({});
+      return;
+    }
+
+    const controller = new AbortController();
+    providerAdapter
+      .validateModerationBatch(items, controller.signal)
+      .then((res) => {
+        setSavedItemVerdicts(res.results);
+      })
+      .catch(() => {
+        // Non-fatal on offline/abort; fail-closed filtering applies to any known non-approved verdict
+      });
+
+    return () => controller.abort();
+  }, [library.watchlist, library.continueWatching, library.downloads]);
+
+  const safeWatchlist = useMemo(
+    () =>
+      library.watchlist.filter((item) => {
+        const verdict = savedItemVerdicts[`${item.provider}::${item.link}`];
+        return verdict ? verdict.allowed : false;
+      }),
+    [library.watchlist, savedItemVerdicts]
+  );
+
+  const safeContinueWatching = useMemo(
+    () =>
+      library.continueWatching.filter((item) => {
+        const verdict = savedItemVerdicts[`${item.provider}::${item.contentLink}`];
+        return verdict ? verdict.allowed : false;
+      }),
+    [library.continueWatching, savedItemVerdicts]
+  );
+
+  const safeDownloads = useMemo(
+    () =>
+      library.downloads.filter((item) => {
+        const verdict = savedItemVerdicts[`${item.provider}::${item.contentLink}`];
+        return verdict ? verdict.allowed : false;
+      }),
+    [library.downloads, savedItemVerdicts]
+  );
+
+  const loadProviders = useCallback(
+    async (refresh = false) => {
+      setRefreshingRuntime(true);
+      try {
+        const res = await providerAdapter.getProviders({ refresh });
+        setRuntimeStatus(res.runtime);
+        setProviders(res.providers);
+
+        if (res.providers.length > 0) {
+          const matched = res.providers.find((p) => p.id === library.savedProviderId);
+          const resolved =
+            matched ||
+            res.providers.find((p) => p.id === 'valorafilm') ||
+            res.providers[0];
+          if (!matched) {
+            library.setSavedProviderId(resolved.id);
+          }
+          library.recordProviderUsage(resolved.id, resolved.name);
+        }
+        if (refresh) {
+          showToast(
+            res.runtime.providersReady
+              ? `${res.providers.length} provider aktif berhasil dimuat.`
+              : 'Repository valorafilm-providers belum ditemukan pada server.'
+          );
+        }
+      } catch {
+        setRuntimeStatus({
+          providersReady: false,
+          manifestFound: false,
+          enabledCount: 0,
+          disabledCount: 0,
+          totalCount: 0,
+          providerContextNotes: [],
+          reasonCode: 'PROVIDERS_NOT_FOUND',
+          message: 'Gagal memeriksa status runtime provider dari server.',
+        });
+        setProviders([]);
+      } finally {
+        setRefreshingRuntime(false);
+      }
+    },
+    [
+      library.savedProviderId,
+      library.setSavedProviderId,
+      library.recordProviderUsage,
+      showToast,
+    ]
+  );
+
+  useEffect(() => {
+    loadProviders(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const navigate = useCallback((next: AppRoute) => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setRouteStack((prev) => {
+      // Top-level tabs reset navigation stack cleanly
+      if (
+        next.view === 'home' ||
+        next.view === 'catalog' ||
+        next.view === 'search' ||
+        next.view === 'mylist' ||
+        next.view === 'downloads' ||
+        next.view === 'settings' ||
+        next.view === 'cast-receiver'
+      ) {
+        return [next];
+      }
+      return [...prev, next];
+    });
+  }, []);
+
+  const goBack = useCallback(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setRouteStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : [{ view: 'home' }]));
+  }, []);
+
+  const activeProviderId =
+    providers.find((p) => p.id === library.savedProviderId)?.id ||
+    providers[0]?.id ||
+    'valorafilm';
+
+  const handleSelectProvider = useCallback(
+    (providerId: string) => {
+      library.setSavedProviderId(providerId);
+      const found = providers.find((p) => p.id === providerId);
+      library.recordProviderUsage(providerId, found?.name || providerId);
+      if (found) {
+        showToast(`Provider aktif diubah ke ${found.name}`);
+      }
+    },
+    [library, providers, showToast]
+  );
+
+  return (
+    <AppShell
+      route={currentRoute}
+      onNavigate={navigate}
+      providers={providers}
+      activeProviderId={activeProviderId}
+      providerHistory={library.providerHistory}
+      onSelectProvider={handleSelectProvider}
+      onRemoveProviderHistory={(id) => {
+        library.removeProviderHistory(id);
+        showToast('Provider dihapus dari riwayat.');
+      }}
+      onClearProviderHistory={() => {
+        library.clearProviderHistory();
+        showToast('Riwayat provider dibersihkan.');
+      }}
+      downloadCount={safeDownloads.length}
+      toastMessage={toastMessage}
+      onDismissToast={() => setToastMessage(null)}
+    >
+      {currentRoute.view === 'home' && (
+        <HomePage
+          runtimeStatus={runtimeStatus}
+          providers={providers}
+          activeProviderId={activeProviderId}
+          onSelectProvider={handleSelectProvider}
+          onRefreshRuntime={() => loadProviders(true)}
+          refreshingRuntime={refreshingRuntime}
+          continueWatching={safeContinueWatching}
+          onRemoveContinue={(id) => {
+            library.removeContinueWatching(id);
+            showToast('Item dihapus dari riwayat tontonan.');
+          }}
+          onNavigate={navigate}
+        />
+      )}
+
+      {currentRoute.view === 'catalog' && (
+        <CatalogPage
+          runtimeStatus={runtimeStatus}
+          providers={providers}
+          activeProviderId={activeProviderId}
+          onSelectProvider={handleSelectProvider}
+          onRefreshRuntime={() => loadProviders(true)}
+          refreshingRuntime={refreshingRuntime}
+          initialFilter={currentRoute.filter}
+          initialLabel={currentRoute.label}
+          onNavigate={navigate}
+        />
+      )}
+
+      {currentRoute.view === 'search' && (
+        <SearchPage
+          runtimeStatus={runtimeStatus}
+          providers={providers}
+          activeProviderId={activeProviderId}
+          onSelectProvider={handleSelectProvider}
+          onRefreshRuntime={() => loadProviders(true)}
+          refreshingRuntime={refreshingRuntime}
+          initialQuery={currentRoute.initialQuery}
+          recentSearches={library.recentSearches}
+          onRecordRecentSearch={library.recordRecentSearch}
+          onRemoveRecentSearch={library.removeRecentSearch}
+          onClearRecentSearches={() => {
+            library.clearRecentSearches();
+            showToast('Riwayat pencarian dibersihkan.');
+          }}
+          onNavigate={navigate}
+        />
+      )}
+
+      {currentRoute.view === 'detail' && (
+        <DetailPage
+          provider={currentRoute.provider}
+          link={currentRoute.link}
+          fallbackTitle={currentRoute.title}
+          fallbackImage={currentRoute.image}
+          inWatchlist={library.isInWatchlist(currentRoute.provider, currentRoute.link)}
+          onToggleWatchlist={(payload) => {
+            const added = library.toggleWatchlist(payload);
+            showToast(
+              added ? 'Ditambahkan ke Watchlist.' : 'Dihapus dari Watchlist.'
+            );
+          }}
+          onNavigate={navigate}
+          onBack={goBack}
+        />
+      )}
+
+      {currentRoute.view === 'watch' && (
+        <WatchPage
+          provider={currentRoute.provider}
+          contentLink={currentRoute.contentLink}
+          playLink={currentRoute.playLink}
+          type={currentRoute.type}
+          title={currentRoute.title}
+          episodeTitle={currentRoute.episodeTitle}
+          image={currentRoute.image}
+          resumeAt={currentRoute.resumeAt}
+          preferences={library.preferences}
+          onSaveProgress={library.savePlaybackProgress}
+          onSaveDownload={(entry) => {
+            library.addDownload(entry);
+            showToast(`Mengunduh ${entry.title} dan disimpan ke Download.`);
+          }}
+          onBackToDetail={() => {
+            if (routeStack.length > 1) {
+              goBack();
+            } else {
+              navigate({
+                view: 'detail',
+                provider: currentRoute.provider,
+                link: currentRoute.contentLink,
+                title: currentRoute.title,
+                image: currentRoute.image,
+              });
+            }
+          }}
+        />
+      )}
+
+      {currentRoute.view === 'mylist' && (
+        <MyListPage
+          watchlist={safeWatchlist}
+          continueWatching={safeContinueWatching}
+          onRemoveWatchlist={(id) => {
+            library.removeFromWatchlist(id);
+            showToast('Item dihapus dari Watchlist.');
+          }}
+          onRemoveContinue={(id) => {
+            library.removeContinueWatching(id);
+            showToast('Item dihapus dari riwayat tontonan.');
+          }}
+          onNavigate={navigate}
+        />
+      )}
+
+      {currentRoute.view === 'downloads' && (
+        <DownloadsPage
+          downloads={safeDownloads}
+          providers={providers}
+          activeProviderId={activeProviderId}
+          onSelectProvider={handleSelectProvider}
+          onRemoveDownload={(id) => {
+            library.removeDownload(id);
+            showToast('Item dihapus dari daftar Download.');
+          }}
+          onClearDownloads={() => {
+            library.clearDownloads();
+            showToast('Daftar Download dibersihkan.');
+          }}
+          onNotify={showToast}
+          onNavigate={navigate}
+        />
+      )}
+
+      {currentRoute.view === 'settings' && (
+        <SettingsPage
+          runtimeStatus={runtimeStatus}
+          providers={providers}
+          activeProviderId={activeProviderId}
+          onSelectProvider={handleSelectProvider}
+          onRefreshRuntime={() => loadProviders(true)}
+          refreshingRuntime={refreshingRuntime}
+          preferences={library.preferences}
+          onUpdatePreferences={library.updatePreferences}
+          watchlistCount={safeWatchlist.length}
+          continueCount={safeContinueWatching.length}
+          onClearWatchlist={() => {
+            library.clearWatchlist();
+            showToast('Watchlist dikosongkan.');
+          }}
+          onClearContinue={() => {
+            library.clearContinueWatching();
+            showToast('Riwayat tontonan dikosongkan.');
+          }}
+          onOpenAdminModeration={() => navigate({ view: 'admin-moderation' })}
+        />
+      )}
+
+      {currentRoute.view === 'cast-receiver' && (
+        <CastReceiverPage
+          initialCode={currentRoute.code}
+          onExit={() => {
+            try {
+              const url = new URL(window.location.href);
+              if (url.searchParams.has('cast')) {
+                url.searchParams.delete('cast');
+                window.history.replaceState({}, '', url.toString());
+              }
+            } catch {
+              // Ignore history errors
+            }
+            navigate({ view: 'home' });
+          }}
+        />
+      )}
+
+      {currentRoute.view === 'admin-moderation' && (
+        <AdminModerationPage
+          providers={providers}
+          onBack={goBack}
+          onNotify={showToast}
+        />
+      )}
+    </AppShell>
+  );
+}
