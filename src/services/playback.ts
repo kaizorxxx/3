@@ -201,7 +201,7 @@ export function buildStreamDownloadUrl(stream: SafeStream, title: string, episod
 
   const filename = `${safeBase}.${ext}`;
   const sep = stream.link.includes('?') ? '&' : '?';
-  if (stream.link.startsWith('/api/media/')) {
+  if (stream.link.startsWith('/api/media/') || stream.link.includes('/api/media/')) {
     return `${stream.link}${sep}download=1&filename=${encodeURIComponent(filename)}`;
   }
   return stream.link;

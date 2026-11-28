@@ -41,7 +41,7 @@ interface SocketMeta {
 function isValidModeratedMediaPath(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed || trimmed.length > 2048) return false;
-  if (trimmed.startsWith('/api/media/')) {
+  if (trimmed.startsWith('/api/media/') || trimmed.startsWith('/api/proxy/stream/')) {
     return !trimmed.includes('..') && !trimmed.includes('\r') && !trimmed.includes('\n');
   }
   return false;
@@ -481,8 +481,55 @@ export class CastHub {
   }
 }
 
+function buildCastAllowedOrigins(req: Request): Set<string> {
+  const allowed = new Set<string>(['http://localhost:3000', 'http://127.0.0.1:3000']);
+  const rawAppUrl = process.env.APP_URL?.trim();
+  if (rawAppUrl) {
+    try {
+      allowed.add(new URL(rawAppUrl).origin);
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  const extraOrigins = process.env.CORS_ALLOWED_ORIGINS?.split(',') || [];
+  for (const item of extraOrigins) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    try {
+      allowed.add(new URL(trimmed).origin);
+    } catch {
+      // Ignore malformed entry
+    }
+  }
+  const forwardedHost =
+    (typeof req.headers['x-forwarded-host'] === 'string' &&
+      req.headers['x-forwarded-host'].split(',')[0].trim()) ||
+    req.headers.host;
+  if (forwardedHost) {
+    allowed.add(`https://${forwardedHost}`);
+    allowed.add(`http://${forwardedHost}`);
+  }
+  return allowed;
+}
+
 export function createCastRestRouter(hub: CastHub): Router {
   const router = Router();
+
+  router.use((req: Request, res: Response, next) => {
+    const origin = req.headers.origin;
+    const allowedOrigins = buildCastAllowedOrigins(req);
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Origin');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   router.get('/rooms/:code', (req: Request, res: Response) => {
     const rawCode = Array.isArray(req.params.code) ? req.params.code[0] : req.params.code;

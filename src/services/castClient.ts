@@ -2,6 +2,7 @@ import type {
   ClientCastMessage,
   ServerCastMessage,
 } from '../types/cast';
+import { buildBackendWsUrl, getApiBaseUrl } from './apiConfig';
 
 export interface NativeCastCapabilities {
   remotePlayback: boolean;
@@ -58,8 +59,7 @@ export function detectDeviceLabel(): string {
 }
 
 export function buildCastWsUrl(): string {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws/cast`;
+  return buildBackendWsUrl('/ws/cast');
 }
 
 export function buildReceiverUrl(code: string): string {
@@ -72,7 +72,8 @@ export function buildReceiverUrl(code: string): string {
 
 export function toAbsoluteMediaUrl(relativeOrAbsolute: string): string {
   try {
-    return new URL(relativeOrAbsolute, window.location.origin).toString();
+    const base = getApiBaseUrl() || window.location.origin;
+    return new URL(relativeOrAbsolute, base).toString();
   } catch {
     return relativeOrAbsolute;
   }

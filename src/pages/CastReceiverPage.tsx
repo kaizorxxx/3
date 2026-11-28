@@ -21,6 +21,7 @@ import {
   detectDeviceLabel,
   type CastConnectionState,
 } from '../services/castClient';
+import { isBackendMediaUrl, resolveMediaUrl } from '../services/apiConfig';
 import { formatTime } from '../services/playback';
 import {
   formatCastCode,
@@ -296,10 +297,11 @@ export function CastReceiverPage({ initialCode, onExit }: CastReceiverPageProps)
         });
     };
 
+    const resolvedStreamUrl = resolveMediaUrl(activeMedia.streamUrl);
     const isHls =
       activeMedia.streamType.toLowerCase().includes('m3u8') ||
       activeMedia.streamType.toLowerCase().includes('hls') ||
-      activeMedia.streamUrl.toLowerCase().includes('.m3u8');
+      resolvedStreamUrl.toLowerCase().includes('.m3u8');
 
     if (isHls && Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
@@ -312,10 +314,10 @@ export function CastReceiverPage({ initialCode, onExit }: CastReceiverPageProps)
           sendPlaybackReport(true, { status: 'error', errorMessage: msg });
         }
       });
-      hls.loadSource(activeMedia.streamUrl);
+      hls.loadSource(resolvedStreamUrl);
       hls.attachMedia(video);
     } else {
-      video.src = activeMedia.streamUrl;
+      video.src = resolvedStreamUrl;
       video.addEventListener('loadedmetadata', startPlayback, { once: true });
       video.load();
     }
@@ -407,6 +409,11 @@ export function CastReceiverPage({ initialCode, onExit }: CastReceiverPageProps)
             ref={videoRef}
             className="w-full h-full object-contain bg-black"
             playsInline
+            crossOrigin={
+              isBackendMediaUrl(resolveMediaUrl(activeMedia.streamUrl))
+                ? 'anonymous'
+                : undefined
+            }
             onPlay={() => {
               setLocalPlaying(true);
               setNeedsGesture(false);
@@ -449,7 +456,7 @@ export function CastReceiverPage({ initialCode, onExit }: CastReceiverPageProps)
                 kind="subtitles"
                 label={sub.title}
                 srcLang={sub.language || 'und'}
-                src={sub.uri}
+                src={resolveMediaUrl(sub.uri)}
               />
             ))}
           </video>

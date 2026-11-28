@@ -23,6 +23,7 @@ import {
   detectNativeCastCapabilities,
   type ExtendedVideoElement,
 } from '../../services/castClient';
+import { isBackendMediaUrl, toRelativeApiPath } from '../../services/apiConfig';
 import {
   buildStreamDownloadUrl,
   classifyStreamCompatibility,
@@ -341,11 +342,14 @@ export function VideoPlayer({
         title,
         episodeTitle,
         image,
-        streamUrl: activeStream.link,
+        streamUrl: toRelativeApiPath(activeStream.link),
         streamType: activeStream.type,
         server: activeStream.server,
         quality: activeStream.quality,
-        subtitles: activeStream.subtitles,
+        subtitles: activeStream.subtitles?.map((sub) => ({
+          ...sub,
+          uri: toRelativeApiPath(sub.uri),
+        })),
         subtitleIndex: selectedSubtitleIdx,
         startTime,
       };
@@ -419,7 +423,7 @@ export function VideoPlayer({
   // Push updated server/quality stream to connected receiver automatically
   useEffect(() => {
     if (!activeCastRoom || !activeStream) return;
-    if (activeCastRoom.media?.streamUrl === activeStream.link) return;
+    if (activeCastRoom.media?.streamUrl === toRelativeApiPath(activeStream.link)) return;
     const media = buildCurrentCastMedia(Math.floor(activeCastRoom.playback.currentTime || 0));
     if (media) {
       castClientRef.current?.send({ type: 'sender:load', media });
@@ -665,6 +669,7 @@ export function VideoPlayer({
           ref={videoRef}
           className="w-full h-full object-contain bg-black"
           playsInline
+          crossOrigin={isBackendMediaUrl(activeStream.link) ? 'anonymous' : undefined}
           {...({ 'x-webkit-airplay': 'allow' } as Record<string, string>)}
           onClick={togglePlay}
           onPlay={() => setIsPlaying(true)}

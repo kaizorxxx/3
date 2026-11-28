@@ -11,6 +11,7 @@ import type {
   RuntimeStatus,
   SafeStream,
 } from '../types/valora';
+import { buildApiUrl, resolveMediaUrl } from './apiConfig';
 
 export class AdapterError extends Error {
   public readonly code: string;
@@ -51,7 +52,7 @@ async function requestJson<T>(
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetch(buildApiUrl(url), {
       method: options.method ?? 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
@@ -278,7 +279,7 @@ export const providerAdapter = {
     });
   },
 
-  getStreams(params: {
+  async getStreams(params: {
     provider: string;
     link: string;
     contentLink?: string;
@@ -293,9 +294,20 @@ export const providerAdapter = {
     if (params.contentLink) {
       qs.set('contentLink', params.contentLink);
     }
-    return requestJson<StreamsResponse>(`/api/streams?${qs.toString()}`, {
+    const res = await requestJson<StreamsResponse>(`/api/streams?${qs.toString()}`, {
       signal: params.signal,
     });
+    return {
+      ...res,
+      streams: res.streams.map((stream) => ({
+        ...stream,
+        link: resolveMediaUrl(stream.link),
+        subtitles: stream.subtitles?.map((sub) => ({
+          ...sub,
+          uri: resolveMediaUrl(sub.uri),
+        })),
+      })),
+    };
   },
 
   validateModerationBatch(
