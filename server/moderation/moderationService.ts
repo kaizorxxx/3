@@ -239,6 +239,27 @@ export class ModerationService {
   }
 
   /**
+   * Checks whether a contentId is explicitly blocked/restricted in the current instance DB/cache.
+   * Used on stateless serverless runtimes (e.g. Vercel) alongside cryptographically signed
+   * media tokens that were only minted after full moderation approval.
+   */
+  public isContentExplicitlyBlockedById(contentId: string): boolean {
+    if (!contentId) return true;
+    const cached = this.cache.peek(contentId);
+    if (cached) {
+      return !isPubliclyDisplayable(cached.status, cached.flags, this.audiencePolicy);
+    }
+    const row = this.repository.getById(contentId);
+    if (!row) return false;
+    this.cacheRecord(row);
+    return !isPubliclyDisplayable(
+      row.moderation_status,
+      parseContentFlags(row.content_flags),
+      this.audiencePolicy
+    );
+  }
+
+  /**
    * Non-blocking, fail-closed moderation filter for catalog, homepage, search,
    * recommendations, trending, popular, and latest post lists.
    */

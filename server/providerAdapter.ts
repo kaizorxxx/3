@@ -203,6 +203,7 @@ function sanitizeStream(stream: Stream, contentId: string): SafeStream | null {
     server:
       typeof stream.server === 'string' && stream.server.trim() ? stream.server.trim() : 'Server',
     link: isHlsUrl ? `/api/proxy/stream/${mediaToken}.m3u8` : `/api/proxy/stream/${mediaToken}`,
+    directLink: !hasCustomHeaders ? safeUrl : undefined,
     type: resolvedType,
     quality:
       typeof stream.quality === 'string' && stream.quality.trim()

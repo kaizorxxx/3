@@ -91,6 +91,7 @@ export interface Stream {
 export interface SafeStream {
   server: string;
   link: string;
+  directLink?: string;
   type: string;
   quality?: string;
   subtitles?: Array<{

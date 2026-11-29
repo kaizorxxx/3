@@ -96,6 +96,7 @@ export function VideoPlayer({
   const [selectedSubtitleIdx, setSelectedSubtitleIdx] = useState<number>(-1);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [forcedHlsIndex, setForcedHlsIndex] = useState<number | null>(null);
+  const [directFallbackIndices, setDirectFallbackIndices] = useState<Record<number, boolean>>({});
   const [failoverNotice, setFailoverNotice] = useState<string | null>(null);
 
   const triedAutoIndicesRef = useRef<Set<number>>(new Set());
@@ -124,11 +125,20 @@ export function VideoPlayer({
     triedAutoIndicesRef.current = new Set([initialIndex]);
     manualSelectionRef.current = false;
     setForcedHlsIndex(null);
+    setDirectFallbackIndices({});
     setFailoverNotice(null);
     setSelectedIndex(initialIndex);
   }, [initialIndex, streams]);
 
   const activeStream = streams[selectedIndex];
+  const isUsingDirectFallback = Boolean(
+    activeStream?.directLink && directFallbackIndices[selectedIndex]
+  );
+  const effectiveStreamUrl = activeStream
+    ? isUsingDirectFallback && activeStream.directLink
+      ? activeStream.directLink
+      : activeStream.link
+    : '';
   const compatibility = useMemo(() => {
     if (!activeStream) return null;
     if (forcedHlsIndex === selectedIndex && capabilities.hlsViaHlsJs) {
@@ -243,6 +253,19 @@ export function VideoPlayer({
           hls.destroy();
           hlsRef.current = null;
 
+          // If proxy HLS failed (e.g. serverless datacenter IP blocked), try direct browser URL once
+          if (
+            data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+            !isUsingDirectFallback &&
+            activeStream.directLink
+          ) {
+            setFailoverNotice(
+              `Proxy server ditolak sumber untuk "${activeStream.server}" — mencoba pemutaran langsung dari browser...`
+            );
+            setDirectFallbackIndices((prev) => ({ ...prev, [selectedIndex]: true }));
+            return;
+          }
+
           if (tryAutoFailover(activeStream.server)) {
             return;
           }
@@ -259,10 +282,10 @@ export function VideoPlayer({
         }
       });
 
-      hls.loadSource(activeStream.link);
+      hls.loadSource(effectiveStreamUrl);
       hls.attachMedia(video);
     } else {
-      video.src = activeStream.link;
+      video.src = effectiveStreamUrl;
       video.addEventListener('loadedmetadata', seekOnReady, { once: true });
       video.load();
     }
@@ -277,7 +300,7 @@ export function VideoPlayer({
       video.load();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeStream, compatibility, reloadNonce]);
+  }, [activeStream, effectiveStreamUrl, compatibility, reloadNonce]);
 
   // Sync HTML5 text track visibility with selectedSubtitleIdx
   useEffect(() => {
@@ -565,25 +588,29 @@ export function VideoPlayer({
   const diagnoseAndHandleVideoError = async (
     mediaErrorCode: number | undefined,
     failedIdx: number,
-    stream: SafeStream
+    stream: SafeStream,
+    attemptedUrl: string
   ) => {
-    // Probe the same-origin proxy endpoint with HEAD (reads only 64 bytes upstream)
-    // to detect hidden HLS streams, HTML error pages, or expired upstream links.
+    const attemptedViaProxy = isBackendMediaUrl(attemptedUrl);
+
+    // Probe the backend proxy endpoint with HEAD only when the failed attempt used the proxy
     let probeStatus: number | null = null;
     let probeFormat = '';
     let probeContentType = '';
 
-    try {
-      const probeRes = await fetch(stream.link, { method: 'HEAD' });
-      probeStatus = probeRes.status;
-      probeFormat = (probeRes.headers.get('x-valora-stream-format') || '').toLowerCase();
-      probeContentType = (probeRes.headers.get('content-type') || '').toLowerCase();
-    } catch {
-      // Network/offline probe error handled below
+    if (attemptedViaProxy) {
+      try {
+        const probeRes = await fetch(attemptedUrl, { method: 'HEAD' });
+        probeStatus = probeRes.status;
+        probeFormat = (probeRes.headers.get('x-valora-stream-format') || '').toLowerCase();
+        probeContentType = (probeRes.headers.get('content-type') || '').toLowerCase();
+      } catch {
+        // Network/offline probe error handled below
+      }
     }
 
     // Ignore stale probe results if user already switched servers
-    if (videoRef.current?.getAttribute('src') !== stream.link && forcedHlsIndex !== failedIdx) {
+    if (videoRef.current?.getAttribute('src') !== attemptedUrl && forcedHlsIndex !== failedIdx) {
       return;
     }
 
@@ -595,6 +622,22 @@ export function VideoPlayer({
       forcedHlsIndex !== failedIdx
     ) {
       setForcedHlsIndex(failedIdx);
+      return;
+    }
+
+    // If serverless/proxy IP was rejected (422/403/404/5xx or network error) and stream has
+    // a direct URL without custom headers, immediately fall back to playing directly from
+    // the user's browser IP (bypasses datacenter IP blocks & serverless payload limits).
+    if (
+      attemptedViaProxy &&
+      stream.directLink &&
+      !directFallbackIndices[failedIdx] &&
+      (probeStatus === null || probeStatus >= 400)
+    ) {
+      setFailoverNotice(
+        `Server proxy ditolak sumber — mencoba pemutaran langsung untuk "${stream.server}"...`
+      );
+      setDirectFallbackIndices((prev) => ({ ...prev, [failedIdx]: true }));
       return;
     }
 
@@ -669,7 +712,7 @@ export function VideoPlayer({
           ref={videoRef}
           className="w-full h-full object-contain bg-black"
           playsInline
-          crossOrigin={isBackendMediaUrl(activeStream.link) ? 'anonymous' : undefined}
+          crossOrigin={isBackendMediaUrl(effectiveStreamUrl) ? 'anonymous' : undefined}
           {...({ 'x-webkit-airplay': 'allow' } as Record<string, string>)}
           onClick={togglePlay}
           onPlay={() => setIsPlaying(true)}
@@ -718,7 +761,7 @@ export function VideoPlayer({
               return;
             }
             const code = vid.error?.code;
-            void diagnoseAndHandleVideoError(code, selectedIndex, activeStream);
+            void diagnoseAndHandleVideoError(code, selectedIndex, activeStream, effectiveStreamUrl);
           }}
         >
           {activeStream.subtitles?.map((sub, idx) => (

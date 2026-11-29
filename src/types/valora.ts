@@ -79,6 +79,7 @@ export interface SafeStreamSubtitle {
 export interface SafeStream {
   server: string;
   link: string;
+  directLink?: string;
   type: string;
   quality?: string;
   subtitles?: SafeStreamSubtitle[];

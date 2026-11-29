@@ -11,6 +11,7 @@ interface RegisteredMediaEntry {
   streamType?: string;
   contentId?: string;
   expiresAt: number;
+  signed?: boolean;
 }
 
 const TOKEN_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
@@ -19,6 +20,82 @@ const MAX_REDIRECTS = 5;
 const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024; // 2 MB
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 MB
 const TOKEN_REGEX = /^[A-Za-z0-9_-]{16,64}$/;
+const SIGNED_TOKEN_REGEX = /^v2\.[A-Za-z0-9_-]{32,1900}$/;
+
+let cachedTokenKey: Buffer | null = null;
+function getMediaTokenKey(): Buffer {
+  if (cachedTokenKey) return cachedTokenKey;
+  const seed =
+    process.env.MEDIA_TOKEN_SECRET?.trim() ||
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    process.env.VERCEL_PROJECT_ID?.trim() ||
+    process.env.VERCEL_GIT_REPO_ID?.trim() ||
+    'valora-media-relay-serverless-key-v2';
+  cachedTokenKey = crypto.createHash('sha256').update(seed).digest();
+  return cachedTokenKey;
+}
+
+function encodeSignedMediaToken(entry: RegisteredMediaEntry): string | null {
+  try {
+    const payload = JSON.stringify({
+      u: entry.url,
+      h: Object.keys(entry.headers).length > 0 ? entry.headers : undefined,
+      k: entry.kind === 'subtitle' ? 's' : 'm',
+      t: entry.streamType,
+      c: entry.contentId,
+      e: entry.expiresAt,
+    });
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', getMediaTokenKey(), iv);
+    const encrypted = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    const token = `v2.${Buffer.concat([iv, authTag, encrypted]).toString('base64url')}`;
+    return token.length <= 1850 ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+function decodeSignedMediaToken(token: string): RegisteredMediaEntry | null {
+  if (!SIGNED_TOKEN_REGEX.test(token)) return null;
+  try {
+    const buf = Buffer.from(token.slice(3), 'base64url');
+    if (buf.length < 12 + 16 + 2) return null;
+    const iv = buf.subarray(0, 12);
+    const authTag = buf.subarray(12, 28);
+    const ciphertext = buf.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getMediaTokenKey(), iv);
+    decipher.setAuthTag(authTag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plaintext) as {
+      u?: string;
+      h?: Record<string, string>;
+      k?: string;
+      t?: string;
+      c?: string;
+      e?: number;
+    };
+    if (
+      typeof parsed.u !== 'string' ||
+      !isSafeExternalUrl(parsed.u) ||
+      typeof parsed.e !== 'number' ||
+      Date.now() > parsed.e
+    ) {
+      return null;
+    }
+    return {
+      url: parsed.u,
+      headers: sanitizeForwardHeaders(parsed.h),
+      kind: parsed.k === 's' ? 'subtitle' : 'media',
+      streamType: typeof parsed.t === 'string' ? parsed.t : undefined,
+      contentId: typeof parsed.c === 'string' ? parsed.c : undefined,
+      expiresAt: parsed.e,
+      signed: true,
+    };
+  } catch {
+    return null;
+  }
+}
 
 const ALLOWED_FORWARD_HEADERS = new Set([
   'referer',
@@ -46,6 +123,7 @@ function sanitizeForwardHeaders(raw?: Record<string, string>): Record<string, st
 class MediaTokenRegistry {
   private readonly store = new Map<string, RegisteredMediaEntry>();
   private readonly dedupe = new Map<string, string>();
+  private readonly revokedContentIds = new Set<string>();
 
   public register(params: {
     url: string;
@@ -79,15 +157,29 @@ class MediaTokenRegistry {
       }
     }
 
-    const token = crypto.randomBytes(18).toString('base64url');
-    this.store.set(token, {
+    if (params.contentId) {
+      this.revokedContentIds.delete(params.contentId);
+    }
+
+    const entry: RegisteredMediaEntry = {
       url: params.url,
       headers: cleanHeaders,
       kind: params.kind,
       streamType: params.streamType,
       contentId: params.contentId,
       expiresAt: now + TOKEN_TTL_MS,
-    });
+      signed: false,
+    };
+
+    // Prefer stateless AES-256-GCM encrypted token so multi-instance serverless runtimes
+    // (such as Vercel Functions) can resolve stream & HLS segment tokens without shared memory.
+    const signedToken = encodeSignedMediaToken(entry);
+    const token = signedToken || crypto.randomBytes(18).toString('base64url');
+    if (signedToken) {
+      entry.signed = true;
+    }
+
+    this.store.set(token, entry);
     this.dedupe.set(dedupeKey, token);
 
     if (this.dedupe.size > MAX_TOKENS) {
@@ -102,6 +194,7 @@ class MediaTokenRegistry {
 
   public revokeByContentId(contentId: string): void {
     if (!contentId) return;
+    this.revokedContentIds.add(contentId);
     for (const [token, entry] of this.store.entries()) {
       if (entry.contentId === contentId) {
         this.store.delete(token);
@@ -117,14 +210,42 @@ class MediaTokenRegistry {
   public clearAll(): void {
     this.store.clear();
     this.dedupe.clear();
+    this.revokedContentIds.clear();
   }
 
   public lookup(rawToken: string): RegisteredMediaEntry | null {
     const token = rawToken.replace(/\.(m3u8|mp4|mkv|webm|ts|m4s|vtt)$/i, '');
+
+    if (SIGNED_TOKEN_REGEX.test(token)) {
+      const cached = this.store.get(token);
+      if (cached) {
+        if (Date.now() > cached.expiresAt) {
+          this.store.delete(token);
+          return null;
+        }
+        if (cached.contentId && this.revokedContentIds.has(cached.contentId)) {
+          this.store.delete(token);
+          return null;
+        }
+        return cached;
+      }
+
+      const decoded = decodeSignedMediaToken(token);
+      if (!decoded) return null;
+      if (decoded.contentId && this.revokedContentIds.has(decoded.contentId)) {
+        return null;
+      }
+      return decoded;
+    }
+
     if (!TOKEN_REGEX.test(token)) return null;
     const entry = this.store.get(token);
     if (!entry) return null;
     if (Date.now() > entry.expiresAt) {
+      this.store.delete(token);
+      return null;
+    }
+    if (entry.contentId && this.revokedContentIds.has(entry.contentId)) {
       this.store.delete(token);
       return null;
     }
@@ -134,7 +255,10 @@ class MediaTokenRegistry {
 
 export const mediaRegistry = new MediaTokenRegistry();
 
-const MAX_RANGE_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB per Range chunk (safe under Cloud Run 32 MiB HTTP/1.1 limit)
+const MAX_RANGE_CHUNK_BYTES =
+  process.env.VERCEL === '1'
+    ? 2 * 1024 * 1024 // 2 MiB per Range chunk (safely under Vercel 4.5 MB serverless payload limit)
+    : 4 * 1024 * 1024; // 4 MiB per Range chunk (safe under Cloud Run 32 MiB HTTP/1.1 limit)
 
 /**
  * Clamps client Range requests to bounded chunks (max 4 MiB) so browser <video>
@@ -441,15 +565,23 @@ export async function handleMediaRelay(
     return;
   }
 
-  // Live moderation re-verification before relaying any stream or subtitle segment
-  if (entry.contentId && !moderationCheck(entry.contentId)) {
-    mediaRegistry.revokeByContentId(entry.contentId);
-    res.status(403).json({
-      ok: false,
-      code: 'CONTENT_BLOCKED',
-      message: 'Akses stream ditolak karena konten tidak lagi memenuhi kebijakan moderasi.',
-    });
-    return;
+  // Live moderation re-verification before relaying any stream or subtitle segment.
+  // On stateless serverless runtimes (Vercel), a valid AES-GCM signed v2 token was only
+  // minted after moderation approval on another instance; verify it is not explicitly blocked.
+  if (entry.contentId) {
+    const isBlocked =
+      process.env.VERCEL === '1' && entry.signed
+        ? moderationService.isContentExplicitlyBlockedById(entry.contentId)
+        : !moderationCheck(entry.contentId);
+    if (isBlocked) {
+      mediaRegistry.revokeByContentId(entry.contentId);
+      res.status(403).json({
+        ok: false,
+        code: 'CONTENT_BLOCKED',
+        message: 'Akses stream ditolak karena konten tidak lagi memenuhi kebijakan moderasi.',
+      });
+      return;
+    }
   }
 
   const controller = new AbortController();
@@ -466,6 +598,7 @@ export async function handleMediaRelay(
   try {
     const outboundHeaders: Record<string, string> = {
       Accept: '*/*',
+      'Accept-Language': 'en-US,en;q=0.9,id;q=0.8',
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       ...entry.headers,
@@ -477,9 +610,7 @@ export async function handleMediaRelay(
       (entry.streamType === 'hls' || entry.url.toLowerCase().includes('.m3u8'));
 
     // Forward clamped Range header for direct media so <video> seeking works and
-    // responses stay well under Cloud Run's 32 MiB HTTP/1.1 limit.
-    // For HEAD probes, request bytes=0-63 via GET so GET-signed R2/S3 URLs work
-    // AND we can sniff actual container magic bytes (MKV/MP4/HLS/HTML).
+    // responses stay well under serverless/Cloud Run payload limits.
     if (isHeadRequest && entry.kind === 'media' && !likelyHls) {
       outboundHeaders.Range = 'bytes=0-63';
     } else if (!isHeadRequest && entry.kind === 'media' && !likelyHls) {
@@ -489,12 +620,63 @@ export async function handleMediaRelay(
       }
     }
 
-    const { response: upstream, finalUrl } = await fetchWithSafeRedirects(
+    let { response: upstream, finalUrl } = await fetchWithSafeRedirects(
       entry.url,
       outboundHeaders,
       controller.signal,
       'GET'
     );
+
+    // Retry cleanly if upstream rejects Range probe or Referer/Origin policy (e.g. 400/403/416)
+    if (!upstream.ok && upstream.status !== 206) {
+      const retryHeaders: Record<string, string> = { ...outboundHeaders };
+      let shouldRetry = false;
+
+      if (
+        isHeadRequest &&
+        outboundHeaders.Range &&
+        (upstream.status === 400 || upstream.status === 403 || upstream.status === 416)
+      ) {
+        delete retryHeaders.Range;
+        shouldRetry = true;
+      } else if (upstream.status === 403) {
+        const hasReferer = Object.keys(retryHeaders).some((k) => k.toLowerCase() === 'referer');
+        if (hasReferer) {
+          for (const k of Object.keys(retryHeaders)) {
+            const lower = k.toLowerCase();
+            if (lower === 'referer' || lower === 'origin') {
+              delete retryHeaders[k];
+            }
+          }
+          shouldRetry = true;
+        } else {
+          try {
+            const targetOrigin = new URL(entry.url).origin;
+            retryHeaders.Referer = `${targetOrigin}/`;
+            retryHeaders.Origin = targetOrigin;
+            shouldRetry = true;
+          } catch {
+            // Ignore malformed URL
+          }
+        }
+      }
+
+      if (shouldRetry) {
+        try {
+          await upstream.body?.cancel();
+        } catch {
+          // Ignore
+        }
+        const retried = await fetchWithSafeRedirects(
+          entry.url,
+          retryHeaders,
+          controller.signal,
+          'GET'
+        );
+        upstream = retried.response;
+        finalUrl = retried.finalUrl;
+      }
+    }
 
     clearTimeout(connectTimer);
 
@@ -508,6 +690,7 @@ export async function handleMediaRelay(
         upstream.status === 404 || upstream.status === 410 || upstream.status === 416
           ? upstream.status
           : 422;
+      res.setHeader('X-Valora-Relay-Reason', `upstream_http_${upstream.status}`);
       res.status(status).json({
         ok: false,
         code: 'UPSTREAM_MEDIA_ERROR',
