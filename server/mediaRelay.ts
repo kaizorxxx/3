@@ -2,7 +2,6 @@ import crypto from 'crypto';
 import { Readable } from 'stream';
 import type { Request, Response } from 'express';
 import { isSafeExternalUrl } from './security.ts';
-import { moderationService } from './moderation/moderationService.ts';
 
 interface RegisteredMediaEntry {
   url: string;
@@ -548,9 +547,7 @@ function resolveMediaContentType(
 
 export async function handleMediaRelay(
   req: Request,
-  res: Response,
-  moderationCheck: (contentId: string) => boolean = (cid) =>
-    moderationService.isContentApprovedById(cid)
+  res: Response
 ): Promise<void> {
   const rawToken = req.params.token;
   const token = typeof rawToken === 'string' ? rawToken : '';
@@ -563,25 +560,6 @@ export async function handleMediaRelay(
       message: 'Token media tidak ditemukan atau sudah kedaluwarsa. Muat ulang halaman player.',
     });
     return;
-  }
-
-  // Live moderation re-verification before relaying any stream or subtitle segment.
-  // On stateless serverless runtimes (Vercel), a valid AES-GCM signed v2 token was only
-  // minted after moderation approval on another instance; verify it is not explicitly blocked.
-  if (entry.contentId) {
-    const isBlocked =
-      process.env.VERCEL === '1' && entry.signed
-        ? moderationService.isContentExplicitlyBlockedById(entry.contentId)
-        : !moderationCheck(entry.contentId);
-    if (isBlocked) {
-      mediaRegistry.revokeByContentId(entry.contentId);
-      res.status(403).json({
-        ok: false,
-        code: 'CONTENT_BLOCKED',
-        message: 'Akses stream ditolak karena konten tidak lagi memenuhi kebijakan moderasi.',
-      });
-      return;
-    }
   }
 
   const controller = new AbortController();

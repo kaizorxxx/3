@@ -71,11 +71,11 @@ export function FloatingNav({
   return (
     <nav
       aria-label={ariaLabel}
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-md px-1"
+      className="lg:hidden fixed bottom-3.5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-md px-1"
     >
       <div
         ref={containerRef}
-        className="relative flex items-center justify-between bg-[#191C22]/95 backdrop-blur-xl shadow-xl mui-elevation-3 rounded-full p-1.5 border border-white/[0.10]"
+        className="relative flex items-center justify-between bg-[#11141A]/95 backdrop-blur-xl mui-elevation-3 rounded-2xl p-1 border border-white/[0.09]"
       >
         {items.map((item, index) => {
           const isActive = index === activeIndex;
@@ -88,10 +88,10 @@ export function FloatingNav({
               }}
               onClick={() => onSelect(item.id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative z-10 flex flex-col items-center justify-center flex-1 min-h-[48px] px-2 py-2 text-sm font-medium rounded-full transition-colors cursor-pointer ${
+              className={`relative z-10 flex flex-col items-center justify-center flex-1 min-h-[46px] px-2 py-1.5 text-sm font-medium rounded-xl transition-colors cursor-pointer ${
                 isActive
-                  ? 'text-[#C2E7FF]'
-                  : 'text-[#8E9099] hover:text-[#E2E2E9]'
+                  ? 'text-[#CBE3FF]'
+                  : 'text-[#6E7788] hover:text-[#ECEFF4]'
               }`}
             >
               <div className="relative z-10 flex items-center justify-center">
@@ -100,14 +100,14 @@ export function FloatingNav({
                   <span className="sr-only">({item.badgeCount} item)</span>
                 )}
               </div>
-              <span className="z-10 text-[11px] sm:text-xs mt-1 leading-none whitespace-nowrap">
+              <span className="z-10 text-[11px] mt-1 leading-none whitespace-nowrap">
                 {item.label}
               </span>
             </button>
           );
         })}
 
-        {/* Spring-Animated Sliding Active Indicator */}
+        {/* Material You Spring-Animated Tonal Active Indicator */}
         {indicatorStyle.ready && (
           <motion.div
             aria-hidden="true"
@@ -117,8 +117,8 @@ export function FloatingNav({
               left: indicatorStyle.left,
               opacity: 1,
             }}
-            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-            className="pointer-events-none absolute top-1.5 bottom-1.5 rounded-full bg-[#A8C7FA]/20 border border-[#A8C7FA]/25"
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="pointer-events-none absolute top-1 bottom-1 rounded-xl bg-[#163052] border border-[#A8C7FA]/25"
           />
         )}
       </div>

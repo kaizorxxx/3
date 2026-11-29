@@ -63,8 +63,7 @@ interface VideoPlayerProps {
   onRetryStreams?: () => void;
 }
 
-const NEXT_EPISODE_LEAD_SECONDS = 600; // 10 minutes before end
-const AUTO_NEXT_COUNTDOWN_SECONDS = 60; // 1 minute post-roll countdown
+const NEXT_EPISODE_REMINDER_LEAD_SECONDS = 5 * 60; // 5 minutes before video ends
 
 export function VideoPlayer({
   streams,
@@ -123,9 +122,9 @@ export function VideoPlayer({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
-  const [nextDismissed, setNextDismissed] = useState(false);
-  const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
-  const autoNextTriggeredRef = useRef(false);
+  const [hasStartedPlaying, setHasStartedPlaying] = useState(false);
+  const [hasEnded, setHasEnded] = useState(false);
+  const [reminderDismissed, setReminderDismissed] = useState(false);
 
   // Cast / Transmisi state (Native Remote Playback + Cross-Device WebSocket Cast)
   const [castModalOpen, setCastModalOpen] = useState(false);
@@ -139,12 +138,12 @@ export function VideoPlayer({
   useEffect(() => {
     triedAutoIndicesRef.current = new Set([initialIndex]);
     manualSelectionRef.current = false;
-    autoNextTriggeredRef.current = false;
     setForcedHlsIndex(null);
     setDirectFallbackIndices({});
     setFailoverNotice(null);
-    setNextDismissed(false);
-    setAutoNextCountdown(null);
+    setHasStartedPlaying(false);
+    setHasEnded(false);
+    setReminderDismissed(false);
     setSelectedIndex(initialIndex);
   }, [initialIndex, streams, episodeTitle]);
 
@@ -224,6 +223,9 @@ export function VideoPlayer({
     }
 
     hasStartedPlayingRef.current = false;
+    setHasStartedPlaying(false);
+    setHasEnded(false);
+    setReminderDismissed(false);
     setPlaybackError(null);
     setIsPlaying(false);
     setCurrentTime(0);
@@ -329,22 +331,6 @@ export function VideoPlayer({
       tracks[i].mode = i === selectedSubtitleIdx ? 'showing' : 'disabled';
     }
   }, [selectedSubtitleIdx, activeStream]);
-
-  // Auto-advance countdown once video finishes (Netflix-style post-roll)
-  useEffect(() => {
-    if (autoNextCountdown === null) return;
-    if (autoNextCountdown <= 0) {
-      if (!autoNextTriggeredRef.current && onPlayNextEpisode) {
-        autoNextTriggeredRef.current = true;
-        onPlayNextEpisode();
-      }
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setAutoNextCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1)));
-    }, 1000);
-    return () => window.clearTimeout(timer);
-  }, [autoNextCountdown, onPlayNextEpisode]);
 
   // Track fullscreen changes
   useEffect(() => {
@@ -615,45 +601,55 @@ export function VideoPlayer({
       .filter((entry) => Boolean(entry.quality));
   }, [streams]);
 
-  // Netflix-style Next Episode running button window:
-  // Appears 10 minutes (600s) before end for standard episodes/movies,
-  // or scales cleanly to last 25% (min 60s) for shorter videos under 15 minutes.
-  const remainingSeconds = duration > 0 ? Math.max(0, duration - currentTime) : Number.POSITIVE_INFINITY;
-  const nextEpisodeWindowSeconds =
-    duration >= 900
-      ? NEXT_EPISODE_LEAD_SECONDS
-      : duration > 60
-        ? Math.min(NEXT_EPISODE_LEAD_SECONDS, Math.max(60, Math.round(duration * 0.25)))
-        : 0;
-  const isInNextEpisodeWindow = Boolean(
-    nextEpisode &&
-      onPlayNextEpisode &&
-      !nextDismissed &&
-      !playbackError &&
-      !isRemoteCastingActive &&
-      (autoNextCountdown !== null ||
-        (nextEpisodeWindowSeconds > 0 &&
-          currentTime > 5 &&
-          remainingSeconds <= nextEpisodeWindowSeconds))
-  );
-  const nextRunningProgressPct =
-    autoNextCountdown !== null
-      ? Math.min(
-          100,
-          Math.max(
-            0,
-            ((AUTO_NEXT_COUNTDOWN_SECONDS - autoNextCountdown) / AUTO_NEXT_COUNTDOWN_SECONDS) * 100
-          )
+  const hasNextEpisode = Boolean(nextEpisode && onPlayNextEpisode);
+
+  // Accurate remaining-duration reminder: appears strictly at 5 minutes before video ends
+  // (or last 25% for unusually short clips under 5 minutes), synced 1:1 to real video timeline.
+  const hasValidDuration = Number.isFinite(duration) && duration > 15;
+  const remainingSeconds = hasValidDuration
+    ? Math.max(0, duration - currentTime)
+    : Number.POSITIVE_INFINITY;
+  const reminderWindowSeconds = hasValidDuration
+    ? duration > NEXT_EPISODE_REMINDER_LEAD_SECONDS
+      ? NEXT_EPISODE_REMINDER_LEAD_SECONDS
+      : Math.max(1, Math.floor(duration * 0.25))
+    : NEXT_EPISODE_REMINDER_LEAD_SECONDS;
+  const isWithinReminderWindow =
+    hasNextEpisode &&
+    hasValidDuration &&
+    (hasStartedPlaying || currentTime > 0 || hasEnded) &&
+    (hasEnded || remainingSeconds <= reminderWindowSeconds);
+
+  // If user seeks back outside the 5-minute window, re-arm the reminder cleanly
+  useEffect(() => {
+    if (
+      reminderDismissed &&
+      hasValidDuration &&
+      !hasEnded &&
+      remainingSeconds > reminderWindowSeconds + 5
+    ) {
+      setReminderDismissed(false);
+    }
+  }, [reminderDismissed, hasValidDuration, hasEnded, remainingSeconds, reminderWindowSeconds]);
+
+  const showNextReminder =
+    isWithinReminderWindow &&
+    !reminderDismissed &&
+    !playbackError &&
+    !isRemoteCastingActive;
+
+  const remainingDisplaySeconds = hasEnded ? 0 : Math.max(0, Math.ceil(remainingSeconds));
+  const reminderProgressPct = hasEnded
+    ? 100
+    : Math.min(
+        100,
+        Math.max(
+          0,
+          ((reminderWindowSeconds - Math.min(remainingSeconds, reminderWindowSeconds)) /
+            reminderWindowSeconds) *
+            100
         )
-      : nextEpisodeWindowSeconds > 0
-        ? Math.min(
-            100,
-            Math.max(
-              0,
-              ((nextEpisodeWindowSeconds - remainingSeconds) / nextEpisodeWindowSeconds) * 100
-            )
-          )
-        : 0;
+      );
 
   if (!activeStream || !compatibility) {
     return null;
@@ -792,24 +788,43 @@ export function VideoPlayer({
           onPlay={() => setIsPlaying(true)}
           onPlaying={() => {
             hasStartedPlayingRef.current = true;
+            setHasStartedPlaying(true);
             setIsPlaying(true);
             setIsBuffering(false);
+            setHasEnded(false);
             setPlaybackError(null);
             setFailoverNotice(null);
           }}
           onPause={() => setIsPlaying(false)}
           onEnded={() => {
             setIsPlaying(false);
-            if (nextEpisode && onPlayNextEpisode && !nextDismissed) {
-              setAutoNextCountdown(AUTO_NEXT_COUNTDOWN_SECONDS);
+            setHasEnded(true);
+            if (Number.isFinite(videoRef.current?.duration)) {
+              setCurrentTime(videoRef.current!.duration);
             }
           }}
           onWaiting={() => setIsBuffering(true)}
           onCanPlay={() => setIsBuffering(false)}
           onLoadedMetadata={(e) => {
             const vid = e.currentTarget;
-            if (Number.isFinite(vid.duration)) {
+            if (Number.isFinite(vid.duration) && vid.duration > 0) {
               setDuration(vid.duration);
+            }
+          }}
+          onDurationChange={(e) => {
+            const vid = e.currentTarget;
+            if (Number.isFinite(vid.duration) && vid.duration > 0) {
+              setDuration(vid.duration);
+            }
+          }}
+          onSeeked={(e) => {
+            const vid = e.currentTarget;
+            setCurrentTime(vid.currentTime);
+            if (Number.isFinite(vid.duration) && vid.duration > 0) {
+              setDuration(vid.duration);
+              if (vid.currentTime < vid.duration - 1) {
+                setHasEnded(false);
+              }
             }
           }}
           onTimeUpdate={(e) => {
@@ -1052,71 +1067,53 @@ export function VideoPlayer({
           </div>
         )}
 
-        {/* Netflix-style Next Episode Running Button (10 min before end & 1 min post-roll countdown) */}
-        {isInNextEpisodeWindow && nextEpisode && onPlayNextEpisode && (
+        {/* Next Episode Reminder Overlay (appears strictly 5 minutes before end, synced to exact remaining duration, reminder-only with no auto-skip) */}
+        {showNextReminder && nextEpisode && onPlayNextEpisode && (
           <div className="absolute right-4 sm:right-6 bottom-24 sm:bottom-28 z-20 max-w-[300px] sm:max-w-[340px]">
-            <div className="rounded-2xl bg-[#191C22]/92 backdrop-blur-md border border-white/[0.14] mui-elevation-3 p-3.5 space-y-2.5">
+            <div className="rounded-xl bg-[#11141A]/94 backdrop-blur-md border border-white/[0.12] mui-elevation-3 p-3.5 space-y-2.5">
               <div className="flex items-start justify-between gap-2.5">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[#A8C7FA] uppercase tracking-wider">
-                    {autoNextCountdown !== null
-                      ? `Episode berikutnya dalam ${formatTime(autoNextCountdown)}`
-                      : `Episode Selanjutnya · Sisa ${formatTime(remainingSeconds)}`}
+                  <p className="text-[11px] font-medium text-[#A8C7FA] tracking-wide tabular-nums">
+                    {hasEnded || remainingDisplaySeconds === 0
+                      ? 'Episode Selanjutnya · Selesai'
+                      : `Episode Selanjutnya · Sisa ${formatTime(remainingDisplaySeconds)}`}
                   </p>
-                  <p className="text-xs sm:text-sm font-semibold text-[#E2E2E9] truncate mt-0.5">
+                  <p className="text-xs sm:text-sm font-semibold text-[#ECEFF4] truncate mt-0.5">
                     {nextEpisode.episodeTitle || nextEpisode.title}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setAutoNextCountdown(null);
-                    setNextDismissed(true);
-                  }}
-                  aria-label="Tutup saran episode berikutnya"
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#8E9099] hover:text-[#E2E2E9] hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+                  onClick={() => setReminderDismissed(true)}
+                  aria-label="Tutup pengingat episode berikutnya"
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-[#6E7788] hover:text-[#ECEFF4] hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAutoNextCountdown(null);
-                    if (!autoNextTriggeredRef.current) {
-                      autoNextTriggeredRef.current = true;
-                      onPlayNextEpisode();
-                    }
-                  }}
-                  className="relative flex-1 overflow-hidden rounded-xl bg-[#272B33] hover:bg-[#32363F] border border-white/[0.12] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer"
-                >
-                  {/* Animated running progress fill */}
-                  <span
-                    aria-hidden="true"
-                    style={{ width: `${nextRunningProgressPct}%` }}
-                    className="absolute inset-y-0 left-0 bg-[#A8C7FA]/35 transition-[width] duration-500 ease-linear"
-                  />
-                  <span className="relative z-10 inline-flex items-center justify-center gap-2 w-full">
-                    <SkipForward className="w-4 h-4 fill-current text-[#A8C7FA]" aria-hidden="true" />
-                    <span>Episode Berikutnya</span>
-                  </span>
-                </button>
-
-                {autoNextCountdown !== null && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAutoNextCountdown(null);
-                      setNextDismissed(true);
-                    }}
-                    className="px-3 py-2.5 rounded-xl bg-[#1D2026] hover:bg-[#272B33] border border-white/[0.08] text-xs font-medium text-[#C4C6D0] transition-colors cursor-pointer shrink-0"
-                  >
-                    Batal
-                  </button>
-                )}
-              </div>
+              {/* Running reminder button synced to exact remaining duration (never auto-triggers) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setHasEnded(false);
+                  setReminderDismissed(true);
+                  onPlayNextEpisode();
+                }}
+                className="relative overflow-hidden w-full rounded-lg bg-[#163052] hover:bg-[#1D3E6A] border border-[#A8C7FA]/35 text-[#ECEFF4] px-3.5 py-2 text-xs sm:text-[13px] font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-0 bg-[#A8C7FA]/25 transition-[width] duration-300 ease-linear"
+                  style={{ width: `${reminderProgressPct}%` }}
+                />
+                <SkipForward className="relative z-10 w-3.5 h-3.5 text-[#A8C7FA] shrink-0" aria-hidden="true" />
+                <span className="relative z-10 tabular-nums">
+                  {hasEnded || remainingDisplaySeconds === 0
+                    ? 'Putar Episode Berikutnya'
+                    : `Next Episode (${formatTime(remainingDisplaySeconds)})`}
+                </span>
+              </button>
             </div>
           </div>
         )}
@@ -1156,20 +1153,35 @@ export function VideoPlayer({
                   {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 </button>
 
-                {nextEpisode && onPlayNextEpisode && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAutoNextCountdown(null);
+                {/* Default Next Icon Button (always present in control bar) */}
+                <button
+                  type="button"
+                  disabled={!hasNextEpisode}
+                  onClick={() => {
+                    if (onPlayNextEpisode) {
+                      setHasEnded(false);
+                      setReminderDismissed(true);
                       onPlayNextEpisode();
-                    }}
-                    title={`Episode Berikutnya: ${nextEpisode.episodeTitle || nextEpisode.title}`}
-                    aria-label="Putar episode berikutnya"
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#E2E2E9] hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
-                  >
-                    <SkipForward className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                )}
+                    }
+                  }}
+                  title={
+                    nextEpisode
+                      ? `Putar Berikutnya: ${nextEpisode.episodeTitle || nextEpisode.title}`
+                      : 'Tidak ada episode berikutnya'
+                  }
+                  aria-label={
+                    nextEpisode
+                      ? `Putar episode berikutnya: ${nextEpisode.episodeTitle || nextEpisode.title}`
+                      : 'Episode berikutnya tidak tersedia'
+                  }
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+                    hasNextEpisode
+                      ? 'text-[#E2E2E9] hover:text-white hover:bg-white/15 cursor-pointer'
+                      : 'text-[#6E7788] opacity-45 cursor-not-allowed'
+                  }`}
+                >
+                  <SkipForward className="w-4 h-4 shrink-0" aria-hidden="true" />
+                </button>
 
                 <button
                   type="button"
@@ -1261,7 +1273,7 @@ export function VideoPlayer({
       </div>
 
       {/* Server, Quality, Subtitle & Download Controls (Strictly Data-Driven) */}
-      <div className="space-y-5 p-5 rounded-3xl bg-[#191C22] border border-white/[0.08] mui-elevation-1">
+      <div className="space-y-5 p-5 rounded-2xl bg-[#11141A] border border-white/[0.07]">
         {/* Download Action Row for Direct-File Streams */}
         {(() => {
           const downloadable = isStreamDownloadable(activeStream);
@@ -1269,13 +1281,13 @@ export function VideoPlayer({
             ? buildStreamDownloadUrl(activeStream, title, episodeTitle)
             : '';
           return (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/[0.08]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
               <div className="space-y-0.5 min-w-0">
-                <p className="text-sm font-medium text-[#E2E2E9]">
+                <p className="text-sm font-medium text-[#ECEFF4]">
                   Unduh Video ({activeStream.server}
                   {activeStream.quality ? ` · ${activeStream.quality}` : ''})
                 </p>
-                <p className="text-xs text-[#8E9099]">
+                <p className="text-xs text-[#6E7788]">
                   {downloadable
                     ? `Format ${compatibility.formatLabel} mendukung unduhan langsung ke perangkat.`
                     : `Format ${compatibility.formatLabel} tidak mendukung unduhan file tunggal; pilih server MP4/MKV jika tersedia.`}
@@ -1285,10 +1297,10 @@ export function VideoPlayer({
                 <button
                   type="button"
                   onClick={() => setCastModalOpen(true)}
-                  className={`inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`inline-flex items-center justify-center gap-2 px-3.5 h-9 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     isAnyCastActive || activeCastRoom
-                      ? 'bg-[#004A77] text-[#C2E7FF] border border-[#A8C7FA]/45'
-                      : 'bg-[#272B33] text-[#E2E2E9] hover:bg-[#32363F]'
+                      ? 'bg-[#163052] text-[#CBE3FF] border border-[#A8C7FA]/35'
+                      : 'bg-[#161A22] text-[#ECEFF4] border border-white/[0.08] hover:bg-[#1E232E]'
                   }`}
                 >
                   <Cast className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1320,7 +1332,7 @@ export function VideoPlayer({
                       downloadUrl,
                     });
                   }}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-full bg-[#A8C7FA] text-[#062E6F] hover:bg-[#D3E3FD] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-2 px-3.5 h-9 text-xs font-semibold rounded-xl bg-[#A8C7FA] text-[#06244F] hover:bg-[#CBE3FF] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Unduh File</span>
@@ -1331,105 +1343,105 @@ export function VideoPlayer({
         })()}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Server Selection */}
-        <div className="space-y-2.5">
-          <h3 className="text-xs font-medium text-[#8E9099]">
-            Server Tersedia ({streams.length})
-          </h3>
-          <div className="flex flex-wrap gap-2">
-            {streams.map((stream, idx) => {
-              const comp = classifyStreamCompatibility(stream, capabilities);
-              const active = idx === selectedIndex;
-              return (
-                <button
-                  key={`${stream.server}-${idx}`}
-                  type="button"
-                  onClick={() => selectServerManually(idx)}
-                  className={`px-3.5 py-2 text-xs font-medium rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    active
-                      ? 'bg-[#A8C7FA] text-[#062E6F] font-semibold'
-                      : 'bg-[#272B33] text-[#C4C6D0] hover:bg-[#32363F] hover:text-[#E2E2E9]'
-                  }`}
-                >
-                  {stream.server}
-                  {stream.quality ? ` · ${stream.quality}` : ''}
-                  {!comp.supported ? ' (Tidak didukung)' : ''}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Quality Selection — Shown ONLY if provider actually returns quality values */}
-        <div className="space-y-2.5">
-          <h3 className="text-xs font-medium text-[#8E9099]">Kualitas</h3>
-          {availableQualities.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {availableQualities.map((q) => {
-                const active = q.idx === selectedIndex;
+          {/* Server Selection */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-medium text-[#6E7788]">
+              Server Tersedia ({streams.length})
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {streams.map((stream, idx) => {
+                const comp = classifyStreamCompatibility(stream, capabilities);
+                const active = idx === selectedIndex;
                 return (
                   <button
-                    key={`${q.quality}-${q.idx}`}
+                    key={`${stream.server}-${idx}`}
                     type="button"
-                    onClick={() => selectServerManually(q.idx)}
-                    className={`px-3.5 py-2 text-xs font-mono tabular-nums rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    onClick={() => selectServerManually(idx)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
                       active
-                        ? 'bg-[#004A77] text-[#C2E7FF] font-semibold'
-                        : 'bg-[#272B33] text-[#C4C6D0] hover:bg-[#32363F] hover:text-[#E2E2E9]'
+                        ? 'bg-[#A8C7FA] text-[#06244F] border-[#A8C7FA] font-semibold'
+                        : 'bg-[#161A22] text-[#A6AEBE] border-white/[0.07] hover:bg-[#1E232E] hover:text-[#ECEFF4]'
                     }`}
                   >
-                    {q.quality}
+                    {stream.server}
+                    {stream.quality ? ` · ${stream.quality}` : ''}
+                    {!comp.supported ? ' (Tidak didukung)' : ''}
                   </button>
                 );
               })}
             </div>
-          ) : (
-            <p className="text-xs text-[#8E9099]">
-              Provider tidak menyertakan daftar kualitas terpisah untuk stream ini.
-            </p>
-          )}
-        </div>
+          </div>
 
-        {/* Subtitle Selection — Shown ONLY if provider actually returns subtitles */}
-        <div className="space-y-2.5">
-          <h3 className="text-xs font-medium text-[#8E9099] flex items-center gap-1.5">
-            <Subtitles className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Subtitle</span>
-          </h3>
-          {activeStream.subtitles && activeStream.subtitles.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedSubtitleIdx(-1)}
-                className={`px-3.5 py-2 text-xs font-medium rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedSubtitleIdx === -1
-                    ? 'bg-[#004A77] text-[#C2E7FF]'
-                    : 'bg-[#272B33] text-[#C4C6D0] hover:bg-[#32363F] hover:text-[#E2E2E9]'
-                }`}
-              >
-                Nonaktif
-              </button>
-              {activeStream.subtitles.map((sub, idx) => (
+          {/* Quality Selection — Shown ONLY if provider actually returns quality values */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-medium text-[#6E7788]">Kualitas</h3>
+            {availableQualities.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {availableQualities.map((q) => {
+                  const active = q.idx === selectedIndex;
+                  return (
+                    <button
+                      key={`${q.quality}-${q.idx}`}
+                      type="button"
+                      onClick={() => selectServerManually(q.idx)}
+                      className={`px-3 py-1.5 text-xs font-mono tabular-nums rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                        active
+                          ? 'bg-[#163052] text-[#CBE3FF] border-[#A8C7FA]/35 font-semibold'
+                          : 'bg-[#161A22] text-[#A6AEBE] border-white/[0.07] hover:bg-[#1E232E] hover:text-[#ECEFF4]'
+                      }`}
+                    >
+                      {q.quality}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[#6E7788]">
+                Provider tidak menyertakan daftar kualitas terpisah untuk stream ini.
+              </p>
+            )}
+          </div>
+
+          {/* Subtitle Selection — Shown ONLY if provider actually returns subtitles */}
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-medium text-[#6E7788] flex items-center gap-1.5">
+              <Subtitles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Subtitle</span>
+            </h3>
+            {activeStream.subtitles && activeStream.subtitles.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
                 <button
-                  key={`${sub.uri}-${idx}`}
                   type="button"
-                  onClick={() => setSelectedSubtitleIdx(idx)}
-                  className={`px-3.5 py-2 text-xs font-medium rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    selectedSubtitleIdx === idx
-                      ? 'bg-[#004A77] text-[#C2E7FF]'
-                      : 'bg-[#272B33] text-[#C4C6D0] hover:bg-[#32363F] hover:text-[#E2E2E9]'
+                  onClick={() => setSelectedSubtitleIdx(-1)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                    selectedSubtitleIdx === -1
+                      ? 'bg-[#163052] text-[#CBE3FF] border-[#A8C7FA]/35'
+                      : 'bg-[#161A22] text-[#A6AEBE] border-white/[0.07] hover:bg-[#1E232E] hover:text-[#ECEFF4]'
                   }`}
                 >
-                  {sub.title}
+                  Nonaktif
                 </button>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-[#8E9099]">
-              Subtitle tidak tersedia pada server stream ini.
-            </p>
-          )}
-        </div>
+                {activeStream.subtitles.map((sub, idx) => (
+                  <button
+                    key={`${sub.uri}-${idx}`}
+                    type="button"
+                    onClick={() => setSelectedSubtitleIdx(idx)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                      selectedSubtitleIdx === idx
+                        ? 'bg-[#163052] text-[#CBE3FF] border-[#A8C7FA]/35'
+                        : 'bg-[#161A22] text-[#A6AEBE] border-white/[0.07] hover:bg-[#1E232E] hover:text-[#ECEFF4]'
+                    }`}
+                  >
+                    {sub.title}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[#6E7788]">
+                Subtitle tidak tersedia pada server stream ini.
+              </p>
+            )}
+          </div>
         </div>
       </div>
 

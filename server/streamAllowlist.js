@@ -17,30 +17,6 @@ const ALLOWED_PROVIDER_HEADERS = new Set([
 // Server-side registry of provider-verified stream URLs & hosts
 const allowedStreamUrls = new Map();
 const allowedStreamHosts = new Map();
-let streamModerationChecker = null;
-
-export function setStreamModerationChecker(checker) {
-  streamModerationChecker = typeof checker === 'function' ? checker : null;
-}
-
-export function revokeAllowedStreamsByContentId(contentId) {
-  if (!contentId) return;
-  for (const [url, entry] of allowedStreamUrls.entries()) {
-    if (entry.contentId === contentId) {
-      allowedStreamUrls.delete(url);
-    }
-  }
-  for (const [host, entry] of allowedStreamHosts.entries()) {
-    if (entry.contentId === contentId) {
-      allowedStreamHosts.delete(host);
-    }
-  }
-}
-
-export function clearAllowedStreams() {
-  allowedStreamUrls.clear();
-  allowedStreamHosts.clear();
-}
 
 export function sanitizeProviderHeaders(raw) {
   const clean = {};
@@ -199,10 +175,6 @@ export function lookupAllowedStream(parsedUrl) {
   const exact = allowedStreamUrls.get(parsedUrl.href);
   if (exact) {
     if (exact.expiresAt > now) {
-      if (exact.contentId && streamModerationChecker && !streamModerationChecker(exact.contentId)) {
-        allowedStreamUrls.delete(parsedUrl.href);
-        return { allowed: false, blockedByModeration: true, headers: {} };
-      }
       return { allowed: true, headers: exact.headers, contentId: exact.contentId };
     }
     allowedStreamUrls.delete(parsedUrl.href);
@@ -212,14 +184,6 @@ export function lookupAllowedStream(parsedUrl) {
   const hostEntry = allowedStreamHosts.get(hostKey);
   if (hostEntry) {
     if (hostEntry.expiresAt > now) {
-      if (
-        hostEntry.contentId &&
-        streamModerationChecker &&
-        !streamModerationChecker(hostEntry.contentId)
-      ) {
-        allowedStreamHosts.delete(hostKey);
-        return { allowed: false, blockedByModeration: true, headers: {} };
-      }
       return { allowed: true, headers: hostEntry.headers, contentId: hostEntry.contentId };
     }
     allowedStreamHosts.delete(hostKey);

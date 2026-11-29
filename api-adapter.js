@@ -217,14 +217,6 @@ export async function proxyStreamHandler(req, res) {
 
   const allowCheck = lookupAllowedStream(parsedUrl);
   if (!allowCheck.allowed) {
-    if (allowCheck.blockedByModeration) {
-      res.status(403).json({
-        ok: false,
-        code: 'CONTENT_BLOCKED',
-        message: 'Stream diblokir karena konten tidak memenuhi kebijakan keamanan.',
-      });
-      return;
-    }
     res.status(403).json({
       ok: false,
       code: 'STREAM_HOST_NOT_ALLOWED',

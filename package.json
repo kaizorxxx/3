@@ -13,8 +13,7 @@
     "build:providers": "node scripts/build-providers.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist valorafilm-providers/dist",
-    "lint": "tsc --noEmit",
-    "test:moderation": "tsx scripts/test-content-moderation.ts"
+    "lint": "tsc --noEmit"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

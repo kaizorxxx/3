@@ -1,13 +1,9 @@
 import type {
-  AdminAuditEntry,
-  AdminModerationRecord,
   CatalogItem,
-  ContentFlag,
   DohProvider,
   DohTestResult,
   EpisodeLink,
   Info,
-  ModerationStatus,
   Post,
   ProviderSummary,
   RuntimeStatus,
@@ -136,21 +132,8 @@ export interface PaginationSummary {
   page: number;
   limit: number;
   returned: number;
-  totalApproved: number;
   totalRaw: number;
   hasNextPage: boolean;
-}
-
-export interface ModerationSummary {
-  approvedCount: number;
-  pendingCount: number;
-  restrictedCount?: number;
-  blockedCount: number;
-  needsRecheckCount?: number;
-  errorCount: number;
-  enqueuedCount: number;
-  blockedQuery?: boolean;
-  filterDurationMs: number;
 }
 
 export interface CatalogResponse {
@@ -164,7 +147,6 @@ export interface CatalogResponse {
   genres: CatalogItem[];
   posts: Post[];
   pagination?: PaginationSummary;
-  moderation?: ModerationSummary;
 }
 
 export interface SearchResponse {
@@ -175,14 +157,12 @@ export interface SearchResponse {
   limit?: number;
   posts: Post[];
   pagination?: PaginationSummary;
-  moderation?: ModerationSummary;
 }
 
 export interface MetaResponse {
   ok: true;
   provider: string;
   link: string;
-  contentId?: string;
   meta: Info;
 }
 
@@ -190,7 +170,6 @@ export interface EpisodesResponse {
   ok: true;
   provider: string;
   url: string;
-  contentId?: string;
   episodes: EpisodeLink[];
 }
 
@@ -199,13 +178,7 @@ export interface StreamsResponse {
   provider: string;
   link: string;
   type: string;
-  contentId?: string;
   streams: SafeStream[];
-}
-
-export interface ModerationBatchValidateResponse {
-  ok: true;
-  results: Record<string, { allowed: boolean; status: ModerationStatus }>;
 }
 
 export const providerAdapter = {
@@ -337,17 +310,6 @@ export const providerAdapter = {
     };
   },
 
-  validateModerationBatch(
-    items: Array<{ provider: string; link: string }>,
-    signal?: AbortSignal
-  ): Promise<ModerationBatchValidateResponse> {
-    return requestJson<ModerationBatchValidateResponse>('/api/moderation/validate-batch', {
-      method: 'POST',
-      body: { items },
-      signal,
-    });
-  },
-
   testDoh(options?: {
     provider?: DohProvider;
     customUrl?: string;
@@ -369,195 +331,6 @@ export const providerAdapter = {
     return requestJson<{ ok: true; result: DohTestResult }>(`/api/network/doh-test${suffix}`, {
       extraHeaders,
       signal: options?.signal,
-    });
-  },
-};
-
-export interface AdminAuthStatusResponse {
-  ok: true;
-  configuredViaEnv: boolean;
-  setupRequired: boolean;
-}
-
-export interface AdminAuthTokenResponse {
-  ok: true;
-  token: string;
-  expiresAt: number;
-  message?: string;
-}
-
-export interface AdminRecordsListResponse {
-  ok: true;
-  items: AdminModerationRecord[];
-  total: number;
-  page: number;
-  limit: number;
-}
-
-export interface AdminRecordDetailResponse {
-  ok: true;
-  record: AdminModerationRecord;
-  history: AdminAuditEntry[];
-}
-
-export interface AdminMetricsResponse {
-  ok: true;
-  metrics: {
-    policyVersion: string;
-    audiencePolicy: string;
-    cache: {
-      hits: number;
-      misses: number;
-      hitRatio: number;
-      size: number;
-    };
-    database: {
-      totalRecords: number;
-      approvedRecords: number;
-      pendingReviewRecords: number;
-      restrictedRecords: number;
-      blockedRecords: number;
-      needsRecheckRecords: number;
-      auditLogCount: number;
-    };
-    worker: {
-      queueDepth: number;
-      isProcessing: boolean;
-      totalScanned: number;
-    };
-  };
-}
-
-export const adminModerationApi = {
-  getAuthStatus(signal?: AbortSignal): Promise<AdminAuthStatusResponse> {
-    return requestJson<AdminAuthStatusResponse>('/api/admin/auth/status', { signal });
-  },
-
-  setupPassword(password: string): Promise<AdminAuthTokenResponse> {
-    return requestJson<AdminAuthTokenResponse>('/api/admin/auth/setup', {
-      method: 'POST',
-      body: { password },
-    });
-  },
-
-  login(password: string): Promise<AdminAuthTokenResponse> {
-    return requestJson<AdminAuthTokenResponse>('/api/admin/auth/login', {
-      method: 'POST',
-      body: { password },
-    });
-  },
-
-  logout(token: string): Promise<{ ok: true }> {
-    return requestJson<{ ok: true }>('/api/admin/auth/logout', {
-      method: 'POST',
-      token,
-    });
-  },
-
-  getMetrics(token: string, signal?: AbortSignal): Promise<AdminMetricsResponse> {
-    return requestJson<AdminMetricsResponse>('/api/admin/moderation/metrics', {
-      token,
-      signal,
-    });
-  },
-
-  listRecords(
-    token: string,
-    params: {
-      status?: ModerationStatus | 'all';
-      provider?: string;
-      q?: string;
-      page?: number;
-      limit?: number;
-    },
-    signal?: AbortSignal
-  ): Promise<AdminRecordsListResponse> {
-    const qs = new URLSearchParams();
-    if (params.status) qs.set('status', params.status);
-    if (params.provider) qs.set('provider', params.provider);
-    if (params.q) qs.set('q', params.q);
-    qs.set('page', String(params.page ?? 1));
-    qs.set('limit', String(params.limit ?? 25));
-    return requestJson<AdminRecordsListResponse>(`/api/admin/moderation/records?${qs.toString()}`, {
-      token,
-      signal,
-    });
-  },
-
-  getRecordDetail(
-    token: string,
-    contentId: string,
-    signal?: AbortSignal
-  ): Promise<AdminRecordDetailResponse> {
-    return requestJson<AdminRecordDetailResponse>(
-      `/api/admin/moderation/records/${encodeURIComponent(contentId)}`,
-      { token, signal }
-    );
-  },
-
-  approve(
-    token: string,
-    contentId: string,
-    note?: string
-  ): Promise<{ ok: true; message: string; record?: AdminModerationRecord }> {
-    return requestJson(`/api/admin/moderation/records/${encodeURIComponent(contentId)}/approve`, {
-      method: 'POST',
-      token,
-      body: { note },
-    });
-  },
-
-  block(
-    token: string,
-    contentId: string,
-    reason?: string,
-    flags?: ContentFlag[]
-  ): Promise<{ ok: true; message: string; record?: AdminModerationRecord }> {
-    return requestJson(`/api/admin/moderation/records/${encodeURIComponent(contentId)}/block`, {
-      method: 'POST',
-      token,
-      body: { reason, flags },
-    });
-  },
-
-  recheck(
-    token: string,
-    contentId: string,
-    reason?: string
-  ): Promise<{ ok: true; message: string; record?: AdminModerationRecord }> {
-    return requestJson(`/api/admin/moderation/records/${encodeURIComponent(contentId)}/recheck`, {
-      method: 'POST',
-      token,
-      body: { reason },
-    });
-  },
-
-  emergencyBlock(
-    token: string,
-    payload: {
-      contentId?: string;
-      providerId?: string;
-      link?: string;
-      reason?: string;
-      flags?: ContentFlag[];
-    }
-  ): Promise<{ ok: true; contentId: string; message: string; record?: AdminModerationRecord }> {
-    return requestJson('/api/admin/moderation/emergency-block', {
-      method: 'POST',
-      token,
-      body: payload,
-    });
-  },
-
-  cleanupCache(token: string): Promise<{
-    ok: true;
-    recheckMarked: number;
-    queuedForScan: number;
-    message: string;
-  }> {
-    return requestJson('/api/admin/moderation/cleanup-cache', {
-      method: 'POST',
-      token,
     });
   },
 };

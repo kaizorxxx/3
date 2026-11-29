@@ -7,22 +7,22 @@
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    /* Material Design 3 Dark Color Tokens */
-    --md-surface: #111318;
-    --md-surface-container-low: #191C22;
-    --md-surface-container: #1D2026;
-    --md-surface-container-high: #272B33;
-    --md-surface-container-highest: #32363F;
-    --md-on-surface: #E2E2E9;
-    --md-on-surface-variant: #C4C6D0;
-    --md-outline: #8E9099;
-    --md-outline-variant: #44474F;
+    /* Material You × Dark Minimalist SaaS Tokens */
+    --md-surface: #0B0D11;
+    --md-surface-container-low: #11141A;
+    --md-surface-container: #161A22;
+    --md-surface-container-high: #1E232E;
+    --md-surface-container-highest: #272D3B;
+    --md-on-surface: #ECEFF4;
+    --md-on-surface-variant: #A6AEBE;
+    --md-outline: #6E7788;
+    --md-outline-variant: #2A303E;
     --md-primary: #A8C7FA;
-    --md-on-primary: #062E6F;
-    --md-primary-container: #004A77;
-    --md-on-primary-container: #C2E7FF;
+    --md-on-primary: #06244F;
+    --md-primary-container: #163052;
+    --md-on-primary-container: #CBE3FF;
     --md-error: #FFB4AB;
-    --md-error-container: #4A191F;
+    --md-error-container: #3D171C;
 
     color-scheme: dark;
   }
@@ -32,6 +32,8 @@
     color: var(--md-on-surface);
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
@@ -68,22 +70,21 @@
   scrollbar-width: none;
 }
 
+/* Subtle single-elevation depth tuned for dark minimalist SaaS surfaces */
 .mui-elevation-1 {
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.35),
-    0 1px 3px 1px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
 .mui-elevation-2 {
   box-shadow:
-    0 2px 6px 2px rgba(0, 0, 0, 0.35),
-    0 1px 2px rgba(0, 0, 0, 0.45);
+    0 4px 12px rgba(0, 0, 0, 0.36),
+    0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
 .mui-elevation-3 {
   box-shadow:
-    0 6px 20px rgba(0, 0, 0, 0.5),
-    0 2px 6px rgba(0, 0, 0, 0.35);
+    0 12px 32px rgba(0, 0, 0, 0.52),
+    0 2px 8px rgba(0, 0, 0, 0.32);
 }
 
 @media (prefers-reduced-motion: reduce) {

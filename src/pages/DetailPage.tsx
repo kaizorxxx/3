@@ -184,8 +184,6 @@ export function DetailPage({
   const [meta, setMeta] = useState<Info | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [autoRefreshCount, setAutoRefreshCount] = useState(0);
   const [retryNonce, setRetryNonce] = useState(0);
   const [posterError, setPosterError] = useState(false);
 
@@ -196,14 +194,9 @@ export function DetailPage({
   const [episodesError, setEpisodesError] = useState<string | null>(null);
 
   useEffect(() => {
-    setAutoRefreshCount(0);
-  }, [provider, link]);
-
-  useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    setErrorCode(null);
     setPosterError(false);
     setSelectedLinkIdx(0);
     setEpisodeSeasonFilter('all');
@@ -214,17 +207,14 @@ export function DetailPage({
       .getMeta({ provider, link, signal: controller.signal })
       .then((res) => {
         setMeta(res.meta);
-        setErrorCode(null);
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (err instanceof AdapterError) {
-          setError(err.message);
-          setErrorCode(err.code);
-        } else {
-          setError('Gagal memuat metadata konten dari provider.');
-          setErrorCode('UNKNOWN');
-        }
+        setError(
+          err instanceof AdapterError
+            ? err.message
+            : 'Gagal memuat metadata konten dari provider.'
+        );
         setMeta(null);
       })
       .finally(() => {
@@ -235,17 +225,6 @@ export function DetailPage({
 
     return () => controller.abort();
   }, [provider, link, retryNonce]);
-
-  useEffect(() => {
-    if (loading || errorCode !== 'CONTENT_PENDING_MODERATION' || autoRefreshCount >= 4) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setAutoRefreshCount((c) => c + 1);
-      setRetryNonce((n) => n + 1);
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [loading, errorCode, autoRefreshCount]);
 
   const linkList: ContentLink[] = meta?.linkList || [];
   const { buckets: seasonBuckets, hasDetectedSeasons } = useMemo(
@@ -357,8 +336,6 @@ export function DetailPage({
   }
 
   if (error || !meta) {
-    const isPending = errorCode === 'CONTENT_PENDING_MODERATION';
-    const isBlocked = errorCode === 'CONTENT_BLOCKED';
     return (
       <div className="space-y-6">
         <button
@@ -369,36 +346,11 @@ export function DetailPage({
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>Kembali</span>
         </button>
-        {isPending ? (
-          <EmptyState
-            title="Memverifikasi keamanan konten di latar belakang"
-            description={
-              error ||
-              'Metadata dan artwork konten ini sedang diperiksa secara asinkron. Halaman akan diperbarui otomatis.'
-            }
-            actionLabel="Muat ulang sekarang"
-            onAction={() => {
-              setAutoRefreshCount(0);
-              setRetryNonce((n) => n + 1);
-            }}
-          />
-        ) : isBlocked ? (
-          <EmptyState
-            title="Konten tidak tersedia"
-            description={
-              error ||
-              'Konten ini diblokir karena tidak memenuhi kebijakan keamanan konten.'
-            }
-            actionLabel="Kembali"
-            onAction={onBack}
-          />
-        ) : (
-          <ErrorState
-            title="Detail konten tidak dapat dimuat"
-            message={error || 'Provider tidak mengembalikan detail konten.'}
-            onRetry={() => setRetryNonce((n) => n + 1)}
-          />
-        )}
+        <ErrorState
+          title="Detail konten tidak dapat dimuat"
+          message={error || 'Provider tidak mengembalikan detail konten.'}
+          onRetry={() => setRetryNonce((n) => n + 1)}
+        />
       </div>
     );
   }
@@ -469,143 +421,149 @@ export function DetailPage({
   const firstPlayableEpisode = filteredEpisodes[0];
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex items-center gap-2 text-sm font-medium text-[#C4C6D0] hover:text-[#E2E2E9] transition-colors cursor-pointer"
+        className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#A6AEBE] hover:text-[#ECEFF4] transition-colors cursor-pointer"
       >
         <ArrowLeft className="w-4 h-4" aria-hidden="true" />
         <span>Kembali</span>
       </button>
 
       {/* Main Metadata Section */}
-      <section className="grid grid-cols-1 md:grid-cols-[260px_1fr] gap-8 items-start">
-        <div className="aspect-[2/3] w-full max-w-[260px] rounded-2xl overflow-hidden bg-[#1D2026] border border-white/[0.08] mui-elevation-2">
-          {posterUrl && !posterError ? (
-            <img
-              src={posterUrl}
-              alt={displayTitle}
-              referrerPolicy="no-referrer"
-              onError={() => setPosterError(true)}
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#272B33] to-[#191C22]">
-              <Film className="w-8 h-8 text-[#8E9099] mb-3" aria-hidden="true" />
-              <span className="text-xs text-[#C4C6D0]">{displayTitle}</span>
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-5 min-w-0">
-          <div className="space-y-2.5">
-            <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#E2E2E9] [text-wrap:balance]">
-              {displayTitle}
-            </h1>
-
-            {/* Clean Unboxed Metadata Line (Zero-Pill Discipline) */}
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[#8E9099]">
-              {metadataParts.map((part, idx) => (
-                <React.Fragment key={part}>
-                  {idx > 0 && <span aria-hidden="true">·</span>}
-                  <span className="capitalize">{part}</span>
-                </React.Fragment>
-              ))}
-            </div>
+      <section className="rounded-2xl bg-[#11141A] border border-white/[0.07] p-5 sm:p-7">
+        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-6 sm:gap-8 items-start">
+          <div className="aspect-[2/3] w-full max-w-[220px] rounded-xl overflow-hidden bg-[#161A22] border border-white/[0.08]">
+            {posterUrl && !posterError ? (
+              <img
+                src={posterUrl}
+                alt={displayTitle}
+                referrerPolicy="no-referrer"
+                onError={() => setPosterError(true)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#1E232E] to-[#11141A]">
+                <Film className="w-7 h-7 text-[#6E7788] mb-3" aria-hidden="true" />
+                <span className="text-xs text-[#A6AEBE]">{displayTitle}</span>
+              </div>
+            )}
           </div>
 
-          {meta.tags && meta.tags.length > 0 && (
-            <p className="text-sm text-[#C4C6D0]">
-              <span className="text-[#8E9099] mr-2">Genre:</span>
-              {meta.tags.join(' · ')}
-            </p>
-          )}
+          <div className="space-y-4 min-w-0">
+            <div className="space-y-2">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#ECEFF4] [text-wrap:balance]">
+                {displayTitle}
+              </h1>
 
-          {meta.synopsis && (
-            <p className="text-sm sm:text-base text-[#C4C6D0] leading-relaxed max-w-3xl">
-              {meta.synopsis}
-            </p>
-          )}
+              {/* Clean Unboxed Metadata Line (Zero-Pill Discipline) */}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-[13px] text-[#6E7788]">
+                {metadataParts.map((part, idx) => (
+                  <React.Fragment key={part}>
+                    {idx > 0 && <span aria-hidden="true">·</span>}
+                    <span className="capitalize text-[#A6AEBE]">{part}</span>
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
 
-          {meta.cast && meta.cast.length > 0 && (
-            <p className="text-sm text-[#8E9099] max-w-3xl leading-relaxed">
-              <span className="text-[#C4C6D0] mr-2">Pemeran:</span>
-              {meta.cast.join(', ')}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            {(firstDirectLink || firstPlayableEpisode) && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (firstPlayableEpisode) {
-                    handlePlay(
-                      firstPlayableEpisode.link,
-                      firstPlayableEpisode.title,
-                      'series',
-                      dynamicEpisodesQueue,
-                      0
-                    );
-                  } else if (firstDirectLink) {
-                    const useActiveQueue = filteredDirectLinks[0]?.link === firstDirectLink.link;
-                    handlePlay(
-                      firstDirectLink.link,
-                      firstDirectLink.title,
-                      firstDirectLink.type,
-                      useActiveQueue ? directLinksQueue : undefined,
-                      useActiveQueue ? 0 : undefined
-                    );
-                  }
-                }}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-full bg-[#A8C7FA] text-[#062E6F] hover:bg-[#D3E3FD] transition-colors cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                <span>Putar Sekarang</span>
-              </button>
+            {meta.tags && meta.tags.length > 0 && (
+              <p className="text-xs sm:text-sm text-[#A6AEBE]">
+                <span className="text-[#6E7788] mr-2">Genre:</span>
+                {meta.tags.join(' · ')}
+              </p>
             )}
 
-            <button
-              type="button"
-              onClick={() =>
-                onToggleWatchlist({
-                  provider,
-                  link,
-                  title: displayTitle,
-                  image: posterUrl,
-                  type: meta.type,
-                })
-              }
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-full bg-[#272B33] text-[#E2E2E9] hover:bg-[#32363F] transition-colors cursor-pointer"
-            >
-              {inWatchlist ? (
-                <>
-                  <BookmarkCheck className="w-4 h-4 text-[#A8C7FA]" aria-hidden="true" />
-                  <span>Tersimpan di Daftar Saya</span>
-                </>
-              ) : (
-                <>
-                  <Bookmark className="w-4 h-4" aria-hidden="true" />
-                  <span>Simpan ke Daftar Saya</span>
-                </>
+            {meta.synopsis && (
+              <p className="text-sm text-[#A6AEBE] leading-relaxed max-w-3xl">
+                {meta.synopsis}
+              </p>
+            )}
+
+            {meta.cast && meta.cast.length > 0 && (
+              <p className="text-xs sm:text-sm text-[#6E7788] max-w-3xl leading-relaxed">
+                <span className="text-[#A6AEBE] mr-2">Pemeran:</span>
+                {meta.cast.join(', ')}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-2">
+              {(firstDirectLink || firstPlayableEpisode) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (firstPlayableEpisode) {
+                      handlePlay(
+                        firstPlayableEpisode.link,
+                        firstPlayableEpisode.title,
+                        'series',
+                        dynamicEpisodesQueue,
+                        0
+                      );
+                    } else if (firstDirectLink) {
+                      const useActiveQueue = filteredDirectLinks[0]?.link === firstDirectLink.link;
+                      handlePlay(
+                        firstDirectLink.link,
+                        firstDirectLink.title,
+                        firstDirectLink.type,
+                        useActiveQueue ? directLinksQueue : undefined,
+                        useActiveQueue ? 0 : undefined
+                      );
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-4 h-10 text-sm font-semibold rounded-xl bg-[#A8C7FA] text-[#06244F] hover:bg-[#CBE3FF] transition-colors cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+                  <span>Putar Sekarang</span>
+                </button>
               )}
-            </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleWatchlist({
+                    provider,
+                    link,
+                    title: displayTitle,
+                    image: posterUrl,
+                    type: meta.type,
+                  })
+                }
+                className={`inline-flex items-center gap-2 px-4 h-10 text-sm font-medium rounded-xl transition-colors cursor-pointer ${
+                  inWatchlist
+                    ? 'bg-[#163052] text-[#CBE3FF] border border-[#A8C7FA]/30'
+                    : 'bg-[#161A22] text-[#ECEFF4] border border-white/[0.08] hover:bg-[#1E232E]'
+                }`}
+              >
+                {inWatchlist ? (
+                  <>
+                    <BookmarkCheck className="w-4 h-4 text-[#A8C7FA]" aria-hidden="true" />
+                    <span>Tersimpan di Daftar Saya</span>
+                  </>
+                ) : (
+                  <>
+                    <Bookmark className="w-4 h-4" aria-hidden="true" />
+                    <span>Simpan ke Daftar Saya</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       </section>
 
       {/* Sources / Seasons & Episodes Section */}
-      <section className="space-y-5 pt-6 border-t border-white/[0.08]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/[0.07]">
           <div className="space-y-0.5">
-            <h2 className="font-display text-lg font-semibold text-[#E2E2E9]">
+            <h2 className="font-display text-base sm:text-lg font-semibold text-[#ECEFF4]">
               {hasDetectedSeasons || hasInlineSeasonFilter
                 ? 'Season & Daftar Episode'
                 : 'Sumber & Daftar Episode'}
             </h2>
             {activeGroup && (
-              <p className="text-xs text-[#8E9099]">
+              <p className="text-xs text-[#6E7788] tabular-nums">
                 {filteredEpisodes.length > 0
                   ? `${filteredEpisodes.length} episode tersedia${
                       effectiveInlineSeason !== null
@@ -628,9 +586,9 @@ export function DetailPage({
           </div>
 
           {seasonBuckets.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               {/* Primary Season / Group Dropdown */}
-              <div className="relative min-w-[180px] sm:min-w-[220px]">
+              <div className="relative min-w-[180px] sm:min-w-[216px]">
                 <label htmlFor="detail-season-select" className="sr-only">
                   {hasDetectedSeasons ? 'Pilih Season' : 'Pilih Sumber'}
                 </label>
@@ -643,7 +601,7 @@ export function DetailPage({
                       setSelectedLinkIdx(nextBucket.items[0].index);
                     }
                   }}
-                  className="w-full appearance-none bg-[#1D2026] hover:bg-[#272B33] border border-[#44474F] text-sm font-medium text-[#E2E2E9] rounded-xl pl-4 pr-10 py-2.5 focus:outline-none focus:border-[#A8C7FA] transition-colors cursor-pointer"
+                  className="w-full appearance-none bg-[#11141A] hover:bg-[#161A22] border border-white/[0.1] text-sm font-medium text-[#ECEFF4] rounded-xl pl-3.5 pr-9 h-10 focus:outline-none focus:border-[#A8C7FA] transition-colors cursor-pointer"
                 >
                   {seasonBuckets.map((bucket) => {
                     const singleGroup = bucket.items.length === 1 ? bucket.items[0].group : null;
@@ -656,7 +614,7 @@ export function DetailPage({
                       <option
                         key={bucket.key}
                         value={bucket.key}
-                        className="bg-[#1D2026] text-[#E2E2E9]"
+                        className="bg-[#11141A] text-[#ECEFF4]"
                       >
                         {bucket.label}
                         {suffix}
@@ -665,7 +623,7 @@ export function DetailPage({
                   })}
                 </select>
                 <ChevronDown
-                  className="w-4 h-4 text-[#C4C6D0] pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2"
+                  className="w-4 h-4 text-[#A6AEBE] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                   aria-hidden="true"
                 />
               </div>
@@ -680,20 +638,20 @@ export function DetailPage({
                     id="detail-variant-select"
                     value={String(selectedLinkIdx)}
                     onChange={(e) => setSelectedLinkIdx(Number(e.target.value))}
-                    className="w-full appearance-none bg-[#1D2026] hover:bg-[#272B33] border border-[#44474F] text-sm text-[#C4C6D0] rounded-xl pl-3.5 pr-9 py-2.5 focus:outline-none focus:border-[#A8C7FA] transition-colors cursor-pointer"
+                    className="w-full appearance-none bg-[#11141A] hover:bg-[#161A22] border border-white/[0.1] text-sm text-[#A6AEBE] rounded-xl pl-3.5 pr-9 h-10 focus:outline-none focus:border-[#A8C7FA] transition-colors cursor-pointer"
                   >
                     {activeSeasonBucket.items.map((item, vIdx) => (
                       <option
                         key={`${item.group.title}-${item.index}`}
                         value={String(item.index)}
-                        className="bg-[#1D2026] text-[#E2E2E9]"
+                        className="bg-[#11141A] text-[#ECEFF4]"
                       >
                         {formatVariantLabel(item.group, vIdx)}
                       </option>
                     ))}
                   </select>
                   <ChevronDown
-                    className="w-4 h-4 text-[#C4C6D0] pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2"
+                    className="w-4 h-4 text-[#A6AEBE] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     aria-hidden="true"
                   />
                 </div>
@@ -704,81 +662,79 @@ export function DetailPage({
 
         {/* Quick Season Filter Bar (S01, S02, S03, ...) for multi-season linkList */}
         {hasDetectedSeasons && seasonBuckets.length > 1 && (
-          <div
-            role="tablist"
-            aria-label="Filter Season"
-            className="flex items-center gap-2 overflow-x-auto pb-1"
-          >
-            <span className="text-xs font-medium text-[#8E9099] shrink-0 mr-1">Filter:</span>
-            {seasonBuckets.map((bucket) => {
-              const isSelected = activeSeasonBucket?.key === bucket.key;
-              return (
-                <button
-                  key={bucket.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => {
-                    if (bucket.items.length > 0) {
-                      setSelectedLinkIdx(bucket.items[0].index);
-                    }
-                  }}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold tracking-wide transition-colors shrink-0 cursor-pointer border ${
-                    isSelected
-                      ? 'bg-[#A8C7FA] text-[#062E6F] border-[#A8C7FA]'
-                      : 'bg-[#1D2026] text-[#C4C6D0] border-[#44474F]/70 hover:bg-[#272B33] hover:text-[#E2E2E9]'
-                  }`}
-                >
-                  {bucket.code}
-                </button>
-              );
-            })}
+          <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto no-scrollbar p-1 rounded-xl bg-[#11141A] border border-white/[0.07]">
+            <span className="text-[11px] font-medium text-[#6E7788] shrink-0 px-2">Season</span>
+            <div role="tablist" aria-label="Filter Season" className="flex items-center gap-1">
+              {seasonBuckets.map((bucket) => {
+                const isSelected = activeSeasonBucket?.key === bucket.key;
+                return (
+                  <button
+                    key={bucket.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => {
+                      if (bucket.items.length > 0) {
+                        setSelectedLinkIdx(bucket.items[0].index);
+                      }
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-medium tracking-wide transition-colors shrink-0 cursor-pointer border ${
+                      isSelected
+                        ? 'bg-[#163052] text-[#CBE3FF] border-[#A8C7FA]/30'
+                        : 'text-[#A6AEBE] border-transparent hover:bg-white/[0.05] hover:text-[#ECEFF4]'
+                    }`}
+                  >
+                    {bucket.code}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* Inline Episode-Level Season Filter (Semua, S01, S02, ...) when episodes inside one group span multiple seasons */}
         {hasInlineSeasonFilter && (
-          <div
-            role="tablist"
-            aria-label="Filter Season Episode"
-            className="flex items-center gap-2 overflow-x-auto pb-1"
-          >
-            <span className="text-xs font-medium text-[#8E9099] shrink-0 mr-1">
-              Filter Season:
-            </span>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={episodeSeasonFilter === 'all'}
-              onClick={() => setEpisodeSeasonFilter('all')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors shrink-0 cursor-pointer border ${
-                episodeSeasonFilter === 'all'
-                  ? 'bg-[#A8C7FA] text-[#062E6F] border-[#A8C7FA]'
-                  : 'bg-[#1D2026] text-[#C4C6D0] border-[#44474F]/70 hover:bg-[#272B33] hover:text-[#E2E2E9]'
-              }`}
+          <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto no-scrollbar p-1 rounded-xl bg-[#11141A] border border-white/[0.07]">
+            <span className="text-[11px] font-medium text-[#6E7788] shrink-0 px-2">Season</span>
+            <div
+              role="tablist"
+              aria-label="Filter Season Episode"
+              className="flex items-center gap-1"
             >
-              Semua
-            </button>
-            {inlineSeasonNumbers.map((seasonNum) => {
-              const value = String(seasonNum);
-              const isSelected = episodeSeasonFilter === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => setEpisodeSeasonFilter(value)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold tracking-wide transition-colors shrink-0 cursor-pointer border ${
-                    isSelected
-                      ? 'bg-[#A8C7FA] text-[#062E6F] border-[#A8C7FA]'
-                      : 'bg-[#1D2026] text-[#C4C6D0] border-[#44474F]/70 hover:bg-[#272B33] hover:text-[#E2E2E9]'
-                  }`}
-                >
-                  {formatSeasonCode(seasonNum)}
-                </button>
-              );
-            })}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={episodeSeasonFilter === 'all'}
+                onClick={() => setEpisodeSeasonFilter('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors shrink-0 cursor-pointer border ${
+                  episodeSeasonFilter === 'all'
+                    ? 'bg-[#163052] text-[#CBE3FF] border-[#A8C7FA]/30'
+                    : 'text-[#A6AEBE] border-transparent hover:bg-white/[0.05] hover:text-[#ECEFF4]'
+                }`}
+              >
+                Semua
+              </button>
+              {inlineSeasonNumbers.map((seasonNum) => {
+                const value = String(seasonNum);
+                const isSelected = episodeSeasonFilter === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setEpisodeSeasonFilter(value)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-mono font-medium tracking-wide transition-colors shrink-0 cursor-pointer border ${
+                      isSelected
+                        ? 'bg-[#163052] text-[#CBE3FF] border-[#A8C7FA]/30'
+                        : 'text-[#A6AEBE] border-transparent hover:bg-white/[0.05] hover:text-[#ECEFF4]'
+                    }`}
+                  >
+                    {formatSeasonCode(seasonNum)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -791,7 +747,7 @@ export function DetailPage({
           <div className="space-y-6">
             {/* Direct Links inside Selected Group */}
             {filteredDirectLinks.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {filteredDirectLinks.map((dl, idx) => (
                   <button
                     key={`${dl.link}-${idx}`}
@@ -799,12 +755,14 @@ export function DetailPage({
                     onClick={() =>
                       handlePlay(dl.link, dl.title, dl.type, directLinksQueue, idx)
                     }
-                    className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#191C22] border border-white/[0.08] mui-elevation-1 hover:bg-[#272B33] text-left transition-colors cursor-pointer"
+                    className="group flex items-center justify-between gap-4 px-4 py-3.5 rounded-xl bg-[#11141A] border border-white/[0.07] hover:bg-[#161A22] hover:border-white/[0.15] text-left transition-colors cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-[#E2E2E9] truncate">{dl.title}</p>
+                      <p className="text-[13px] font-medium text-[#ECEFF4] group-hover:text-[#A8C7FA] transition-colors truncate">
+                        {dl.title}
+                      </p>
                       {dl.description && (
-                        <p className="text-xs text-[#8E9099] mt-1 line-clamp-2">
+                        <p className="text-xs text-[#6E7788] mt-1 line-clamp-2">
                           {dl.description}
                         </p>
                       )}
@@ -819,7 +777,7 @@ export function DetailPage({
             {activeGroup?.episodesLink && (
               <div className="space-y-3">
                 {episodesLoadingUrl === activeGroup.episodesLink ? (
-                  <div className="flex items-center gap-2.5 text-sm text-[#C4C6D0] py-6">
+                  <div className="flex items-center gap-2.5 text-sm text-[#A6AEBE] py-6">
                     <RefreshCw className="w-4 h-4 animate-spin text-[#A8C7FA]" aria-hidden="true" />
                     <span>Memuat daftar episode...</span>
                   </div>
@@ -842,7 +800,7 @@ export function DetailPage({
                     description="Provider tidak mengembalikan episode untuk season ini."
                   />
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {filteredEpisodes.map((ep, idx) => (
                       <button
                         key={`${ep.link}-${idx}`}
@@ -850,12 +808,14 @@ export function DetailPage({
                         onClick={() =>
                           handlePlay(ep.link, ep.title, 'series', dynamicEpisodesQueue, idx)
                         }
-                        className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-[#191C22] border border-white/[0.08] mui-elevation-1 hover:bg-[#272B33] text-left transition-colors cursor-pointer"
+                        className="group flex items-center justify-between gap-4 px-4 py-3.5 rounded-xl bg-[#11141A] border border-white/[0.07] hover:bg-[#161A22] hover:border-white/[0.15] text-left transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-[#E2E2E9] truncate">{ep.title}</p>
+                          <p className="text-[13px] font-medium text-[#ECEFF4] group-hover:text-[#A8C7FA] transition-colors truncate">
+                            {ep.title}
+                          </p>
                           {ep.description && (
-                            <p className="text-xs text-[#8E9099] mt-1 line-clamp-2">
+                            <p className="text-xs text-[#6E7788] mt-1 line-clamp-2">
                               {ep.description}
                             </p>
                           )}

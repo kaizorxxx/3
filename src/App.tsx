@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/layout/AppShell';
-import { AdminModerationPage } from './pages/AdminModerationPage';
 import { CastReceiverPage } from './pages/CastReceiverPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { DetailPage } from './pages/DetailPage';
@@ -15,7 +14,6 @@ import { useValoraLibrary } from './stores/libraryStore';
 import { normalizeCastCode } from './types/cast';
 import type {
   AppRoute,
-  ModerationStatus,
   ProviderSummary,
   RuntimeStatus,
 } from './types/valora';
@@ -44,10 +42,6 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const [savedItemVerdicts, setSavedItemVerdicts] = useState<
-    Record<string, { allowed: boolean; status: ModerationStatus }>
-  >({});
-
   const library = useValoraLibrary();
 
   const showToast = useCallback((message: string) => {
@@ -59,74 +53,6 @@ export default function App() {
       setToastMessage(null);
     }, 3500);
   }, []);
-
-  // Revalidate client-stored Watch History, Watchlist, and Downloads against backend moderation
-  useEffect(() => {
-    const uniqueMap = new Map<string, { provider: string; link: string }>();
-    for (const item of library.watchlist) {
-      uniqueMap.set(`${item.provider}::${item.link}`, {
-        provider: item.provider,
-        link: item.link,
-      });
-    }
-    for (const item of library.continueWatching) {
-      uniqueMap.set(`${item.provider}::${item.contentLink}`, {
-        provider: item.provider,
-        link: item.contentLink,
-      });
-    }
-    for (const item of library.downloads) {
-      uniqueMap.set(`${item.provider}::${item.contentLink}`, {
-        provider: item.provider,
-        link: item.contentLink,
-      });
-    }
-
-    const items = Array.from(uniqueMap.values()).slice(0, 200);
-    if (items.length === 0) {
-      setSavedItemVerdicts({});
-      return;
-    }
-
-    const controller = new AbortController();
-    providerAdapter
-      .validateModerationBatch(items, controller.signal)
-      .then((res) => {
-        setSavedItemVerdicts(res.results);
-      })
-      .catch(() => {
-        // Non-fatal on offline/abort; fail-closed filtering applies to any known non-approved verdict
-      });
-
-    return () => controller.abort();
-  }, [library.watchlist, library.continueWatching, library.downloads]);
-
-  const safeWatchlist = useMemo(
-    () =>
-      library.watchlist.filter((item) => {
-        const verdict = savedItemVerdicts[`${item.provider}::${item.link}`];
-        return verdict ? verdict.allowed : false;
-      }),
-    [library.watchlist, savedItemVerdicts]
-  );
-
-  const safeContinueWatching = useMemo(
-    () =>
-      library.continueWatching.filter((item) => {
-        const verdict = savedItemVerdicts[`${item.provider}::${item.contentLink}`];
-        return verdict ? verdict.allowed : false;
-      }),
-    [library.continueWatching, savedItemVerdicts]
-  );
-
-  const safeDownloads = useMemo(
-    () =>
-      library.downloads.filter((item) => {
-        const verdict = savedItemVerdicts[`${item.provider}::${item.contentLink}`];
-        return verdict ? verdict.allowed : false;
-      }),
-    [library.downloads, savedItemVerdicts]
-  );
 
   const loadProviders = useCallback(
     async (refresh = false) => {
@@ -240,7 +166,7 @@ export default function App() {
         library.clearProviderHistory();
         showToast('Riwayat provider dibersihkan.');
       }}
-      downloadCount={safeDownloads.length}
+      downloadCount={library.downloads.length}
       toastMessage={toastMessage}
       onDismissToast={() => setToastMessage(null)}
     >
@@ -252,7 +178,7 @@ export default function App() {
           onSelectProvider={handleSelectProvider}
           onRefreshRuntime={() => loadProviders(true)}
           refreshingRuntime={refreshingRuntime}
-          continueWatching={safeContinueWatching}
+          continueWatching={library.continueWatching}
           onRemoveContinue={(id) => {
             library.removeContinueWatching(id);
             showToast('Item dihapus dari riwayat tontonan.');
@@ -371,8 +297,8 @@ export default function App() {
 
       {currentRoute.view === 'mylist' && (
         <MyListPage
-          watchlist={safeWatchlist}
-          continueWatching={safeContinueWatching}
+          watchlist={library.watchlist}
+          continueWatching={library.continueWatching}
           onRemoveWatchlist={(id) => {
             library.removeFromWatchlist(id);
             showToast('Item dihapus dari Watchlist.');
@@ -387,7 +313,7 @@ export default function App() {
 
       {currentRoute.view === 'downloads' && (
         <DownloadsPage
-          downloads={safeDownloads}
+          downloads={library.downloads}
           providers={providers}
           activeProviderId={activeProviderId}
           onSelectProvider={handleSelectProvider}
@@ -414,8 +340,8 @@ export default function App() {
           refreshingRuntime={refreshingRuntime}
           preferences={library.preferences}
           onUpdatePreferences={library.updatePreferences}
-          watchlistCount={safeWatchlist.length}
-          continueCount={safeContinueWatching.length}
+          watchlistCount={library.watchlist.length}
+          continueCount={library.continueWatching.length}
           onClearWatchlist={() => {
             library.clearWatchlist();
             showToast('Watchlist dikosongkan.');
@@ -424,7 +350,6 @@ export default function App() {
             library.clearContinueWatching();
             showToast('Riwayat tontonan dikosongkan.');
           }}
-          onOpenAdminModeration={() => navigate({ view: 'admin-moderation' })}
         />
       )}
 
@@ -443,14 +368,6 @@ export default function App() {
             }
             navigate({ view: 'home' });
           }}
-        />
-      )}
-
-      {currentRoute.view === 'admin-moderation' && (
-        <AdminModerationPage
-          providers={providers}
-          onBack={goBack}
-          onNotify={showToast}
         />
       )}
     </AppShell>

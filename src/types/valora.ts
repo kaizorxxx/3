@@ -153,62 +153,6 @@ export interface PlayerPreferences {
   customDohUrl: string;
 }
 
-export type ModerationStatus =
-  | 'pending_review'
-  | 'approved'
-  | 'restricted'
-  | 'blocked'
-  | 'needs_recheck';
-
-export type ContentFlag =
-  | 'sexual_content'
-  | 'explicit_nudity'
-  | 'adult_content'
-  | 'strong_language'
-  | 'violence'
-  | 'graphic_violence'
-  | 'substance_use'
-  | 'unknown_content';
-
-export interface AdminModerationRecord {
-  content_id: string;
-  provider_id: string;
-  canonical_link: string;
-  content_type: string;
-  title: string;
-  original_title: string;
-  synopsis: string;
-  genres_json: string;
-  tags_json: string;
-  artwork_urls_json: string;
-  moderation_status: ModerationStatus;
-  age_rating: string;
-  content_flags: string;
-  moderation_score: number;
-  confidence: number;
-  moderation_reason: string | null;
-  reviewed_at: number | null;
-  reviewed_by: string | null;
-  policy_version: string;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface AdminAuditEntry {
-  id: number;
-  content_id: string;
-  provider_id: string;
-  previous_status: string | null;
-  new_status: string;
-  action: string;
-  actor: string;
-  reason: string | null;
-  flags_json: string;
-  score: number | null;
-  policy_version: string;
-  created_at: number;
-}
-
 export interface WatchQueueItem {
   playLink: string;
   title: string;
@@ -237,5 +181,4 @@ export type AppRoute =
   | { view: 'mylist' }
   | { view: 'downloads' }
   | { view: 'settings' }
-  | { view: 'cast-receiver'; code?: string }
-  | { view: 'admin-moderation' };
+  | { view: 'cast-receiver'; code?: string };

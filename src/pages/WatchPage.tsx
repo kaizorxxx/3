@@ -69,7 +69,6 @@ export function WatchPage({
   const [streams, setStreams] = useState<SafeStream[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
   // Fallback queue hydration when resuming a series from Continue Watching without episodeQueue
@@ -83,7 +82,7 @@ export function WatchPage({
 
   useEffect(() => {
     if (episodeQueue && episodeQueue.length > 0) return;
-    if (type !== 'series' || !contentLink) return;
+    if (!contentLink) return;
 
     const controller = new AbortController();
 
@@ -175,7 +174,6 @@ export function WatchPage({
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    setErrorCode(null);
 
     providerAdapter
       .getStreams({
@@ -190,13 +188,11 @@ export function WatchPage({
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (err instanceof AdapterError) {
-          setError(err.message);
-          setErrorCode(err.code);
-        } else {
-          setError('Gagal mengambil sumber stream dari provider.');
-          setErrorCode('UNKNOWN');
-        }
+        setError(
+          err instanceof AdapterError
+            ? err.message
+            : 'Gagal mengambil sumber stream dari provider.'
+        );
         setStreams([]);
       })
       .finally(() => {
@@ -209,31 +205,31 @@ export function WatchPage({
   }, [provider, playLink, contentLink, type, retryNonce]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <button
           type="button"
           onClick={onBackToDetail}
-          className="inline-flex items-center gap-2 text-sm font-medium text-[#C4C6D0] hover:text-[#E2E2E9] transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-[#A6AEBE] hover:text-[#ECEFF4] transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>Kembali ke Detail</span>
         </button>
 
-        <p className="text-xs text-[#8E9099]">
-          Provider {provider}
+        <p className="text-xs text-[#6E7788]">
+          Provider <span className="text-[#A6AEBE]">{provider}</span>
           <span className="mx-2" aria-hidden="true">·</span>
-          <span className="capitalize">{type}</span>
+          <span className="capitalize text-[#A6AEBE]">{type}</span>
         </p>
       </div>
 
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1 min-w-0">
-          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#E2E2E9]">
+        <div className="space-y-0.5 min-w-0">
+          <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#ECEFF4]">
             {title}
           </h1>
           {episodeTitle && (
-            <p className="text-sm text-[#C4C6D0]">{episodeTitle}</p>
+            <p className="text-sm text-[#A6AEBE]">{episodeTitle}</p>
           )}
         </div>
 
@@ -241,7 +237,7 @@ export function WatchPage({
           <button
             type="button"
             onClick={handleTriggerNextEpisode}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-full bg-[#272B33] text-[#E2E2E9] hover:bg-[#32363F] border border-white/[0.08] transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-2 px-3.5 h-9 text-xs font-medium rounded-xl bg-[#11141A] text-[#ECEFF4] hover:bg-[#161A22] border border-white/[0.09] transition-colors cursor-pointer shrink-0"
           >
             <SkipForward className="w-3.5 h-3.5 text-[#A8C7FA]" aria-hidden="true" />
             <span className="truncate max-w-[200px]">
@@ -252,25 +248,16 @@ export function WatchPage({
       </div>
 
       {loading ? (
-        <div className="w-full aspect-video rounded-3xl bg-[#191C22] border border-white/[0.08] mui-elevation-1 flex flex-col items-center justify-center gap-3 text-sm text-[#C4C6D0]">
+        <div className="w-full aspect-video rounded-2xl bg-[#11141A] border border-white/[0.07] flex flex-col items-center justify-center gap-3 text-sm text-[#A6AEBE]">
           <RefreshCw className="w-5 h-5 animate-spin text-[#A8C7FA]" aria-hidden="true" />
           <span>Mengambil pilihan server stream dari provider...</span>
         </div>
       ) : error ? (
-        errorCode === 'CONTENT_BLOCKED' || errorCode === 'CONTENT_NOT_APPROVED' ? (
-          <EmptyState
-            title="Pemutaran tidak tersedia"
-            description={error}
-            actionLabel="Kembali"
-            onAction={onBackToDetail}
-          />
-        ) : (
-          <ErrorState
-            title="Stream gagal dimuat"
-            message={error}
-            onRetry={() => setRetryNonce((n) => n + 1)}
-          />
-        )
+        <ErrorState
+          title="Stream gagal dimuat"
+          message={error}
+          onRetry={() => setRetryNonce((n) => n + 1)}
+        />
       ) : streams.length === 0 ? (
         <EmptyState
           title="Tidak ada stream tersedia"

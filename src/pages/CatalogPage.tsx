@@ -45,8 +45,6 @@ export function CatalogPage({
   const [catalogDefs, setCatalogDefs] = useState<CatalogItem[]>([]);
   const [genres, setGenres] = useState<CatalogItem[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
-  const [pendingModerationCount, setPendingModerationCount] = useState(0);
-  const [autoRefreshCount, setAutoRefreshCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -57,12 +55,7 @@ export function CatalogPage({
     setFilter(initialFilter);
     setActiveLabel(initialLabel || 'Katalog');
     setPage(1);
-    setAutoRefreshCount(0);
   }, [initialFilter, initialLabel, activeProviderId]);
-
-  useEffect(() => {
-    setAutoRefreshCount(0);
-  }, [filter, page]);
 
   useEffect(() => {
     if (!isReady || !activeProviderId) return;
@@ -83,7 +76,6 @@ export function CatalogPage({
         setCatalogDefs(res.catalog);
         setGenres(res.genres);
         setPosts(res.posts);
-        setPendingModerationCount(res.moderation?.pendingCount ?? 0);
         if (filter === undefined && res.filter !== undefined) {
           setFilter(res.filter);
           const matchedCat = res.catalog.find((c) => c.filter === res.filter);
@@ -100,7 +92,6 @@ export function CatalogPage({
             : 'Gagal memuat daftar katalog dari provider.'
         );
         setPosts([]);
-        setPendingModerationCount(0);
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -110,17 +101,6 @@ export function CatalogPage({
 
     return () => controller.abort();
   }, [isReady, activeProviderId, filter, page, retryNonce]);
-
-  useEffect(() => {
-    if (loading || error || pendingModerationCount <= 0 || autoRefreshCount >= 4) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setAutoRefreshCount((c) => c + 1);
-      setRetryNonce((n) => n + 1);
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [loading, error, pendingModerationCount, autoRefreshCount]);
 
   if (!isReady) {
     return (
@@ -133,28 +113,28 @@ export function CatalogPage({
   }
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-white/[0.08]">
+    <div className="space-y-7">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-white/[0.07]">
         <div>
           <p className="text-xs font-medium text-[#A8C7FA]">Katalog & Genre</p>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#E2E2E9] mt-1">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#ECEFF4] mt-1">
             {activeLabel}
           </h1>
         </div>
 
         {providers.length > 1 && (
           <div className="flex items-center gap-2.5">
-            <label htmlFor="catalog-provider-select" className="text-xs font-medium text-[#8E9099]">
+            <label htmlFor="catalog-provider-select" className="text-xs font-medium text-[#6E7788]">
               Provider
             </label>
             <select
               id="catalog-provider-select"
               value={activeProviderId}
               onChange={(e) => onSelectProvider(e.target.value)}
-              className="bg-[#1D2026] border border-[#44474F] text-sm text-[#E2E2E9] rounded-xl px-3.5 py-2 focus:outline-none focus:border-[#A8C7FA] cursor-pointer"
+              className="h-9 bg-[#11141A] hover:bg-[#161A22] border border-white/[0.1] text-sm text-[#ECEFF4] rounded-xl px-3.5 focus:outline-none focus:border-[#A8C7FA] cursor-pointer"
             >
               {providers.map((p) => (
-                <option key={p.id} value={p.id} className="bg-[#1D2026]">
+                <option key={p.id} value={p.id} className="bg-[#11141A]">
                   {p.name}
                 </option>
               ))}
@@ -165,11 +145,11 @@ export function CatalogPage({
 
       {/* Category & Genre Filters (Dynamically from Provider) */}
       {(catalogDefs.length > 0 || genres.length > 0) && (
-        <div className="space-y-4">
+        <div className="rounded-2xl bg-[#11141A] border border-white/[0.07] p-4 sm:p-5 space-y-4">
           {catalogDefs.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-[#8E9099]">Kategori</p>
-              <div className="flex flex-wrap gap-2">
+              <p className="text-xs font-medium text-[#6E7788]">Kategori</p>
+              <div className="flex flex-wrap gap-1.5">
                 {catalogDefs.map((cat) => {
                   const active = filter === cat.filter;
                   return (
@@ -181,10 +161,10 @@ export function CatalogPage({
                         setActiveLabel(cat.title);
                         setPage(1);
                       }}
-                      className={`px-4 py-2 text-sm font-medium rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-3.5 py-1.5 text-xs sm:text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
                         active
-                          ? 'bg-[#A8C7FA] text-[#062E6F] font-semibold'
-                          : 'bg-[#1D2026] text-[#C4C6D0] border border-[#44474F]/70 hover:text-[#E2E2E9] hover:bg-[#272B33]'
+                          ? 'bg-[#A8C7FA] text-[#06244F] border-[#A8C7FA] font-semibold'
+                          : 'bg-[#161A22] text-[#A6AEBE] border-white/[0.07] hover:text-[#ECEFF4] hover:bg-[#1E232E]'
                       }`}
                     >
                       {cat.title}
@@ -196,9 +176,9 @@ export function CatalogPage({
           )}
 
           {genres.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-[#8E9099]">Genre</p>
-              <div className="flex flex-wrap gap-2">
+            <div className="space-y-2 pt-3 border-t border-white/[0.07]">
+              <p className="text-xs font-medium text-[#6E7788]">Genre</p>
+              <div className="flex flex-wrap gap-1.5">
                 {genres.map((genre) => {
                   const active = filter === genre.filter;
                   return (
@@ -210,10 +190,10 @@ export function CatalogPage({
                         setActiveLabel(genre.title);
                         setPage(1);
                       }}
-                      className={`px-3.5 py-1.5 text-xs font-medium rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
                         active
-                          ? 'bg-[#004A77] text-[#C2E7FF]'
-                          : 'bg-[#191C22] text-[#C4C6D0] border border-[#44474F]/70 hover:text-[#E2E2E9] hover:bg-[#272B33]'
+                          ? 'bg-[#163052] text-[#CBE3FF] border-[#A8C7FA]/35'
+                          : 'bg-[#161A22] text-[#A6AEBE] border-white/[0.07] hover:text-[#ECEFF4] hover:bg-[#1E232E]'
                       }`}
                     >
                       {genre.title}
@@ -236,31 +216,19 @@ export function CatalogPage({
           onRetry={() => setRetryNonce((n) => n + 1)}
         />
       ) : posts.length === 0 ? (
-        pendingModerationCount > 0 ? (
-          <EmptyState
-            title="Memverifikasi keamanan konten di latar belakang"
-            description="Konten baru sedang diperiksa secara asinkron. Halaman akan diperbarui otomatis setelah verifikasi selesai."
-            actionLabel="Muat ulang sekarang"
-            onAction={() => {
-              setAutoRefreshCount(0);
-              setRetryNonce((n) => n + 1);
-            }}
-          />
-        ) : (
-          <EmptyState
-            title="Tidak ada judul ditemukan"
-            description="Provider tidak mengembalikan konten untuk kategori atau halaman ini."
-            actionLabel="Reset ke kategori utama"
-            onAction={() => {
-              setFilter('');
-              setActiveLabel('Katalog');
-              setPage(1);
-            }}
-          />
-        )
+        <EmptyState
+          title="Tidak ada judul ditemukan"
+          description="Provider tidak mengembalikan konten untuk kategori atau halaman ini."
+          actionLabel="Reset ke kategori utama"
+          onAction={() => {
+            setFilter('');
+            setActiveLabel('Katalog');
+            setPage(1);
+          }}
+        />
       ) : (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
             {posts.map((post, idx) => (
               <MoviePosterCard
                 key={`${post.link}-${idx}`}
@@ -278,18 +246,18 @@ export function CatalogPage({
             ))}
           </div>
 
-          <div className="flex items-center justify-between pt-4 border-t border-white/[0.08]">
+          <div className="flex items-center justify-between pt-4 border-t border-white/[0.07]">
             <button
               type="button"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-full bg-[#1D2026] text-[#E2E2E9] border border-[#44474F]/70 hover:bg-[#272B33] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 h-9 text-xs sm:text-sm font-medium rounded-xl bg-[#11141A] text-[#ECEFF4] border border-white/[0.08] hover:bg-[#161A22] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               <span>Sebelumnya</span>
             </button>
 
-            <span className="text-xs font-mono tabular-nums text-[#8E9099]">
+            <span className="text-xs font-mono tabular-nums text-[#6E7788]">
               Halaman {page}
             </span>
 
@@ -297,7 +265,7 @@ export function CatalogPage({
               type="button"
               disabled={posts.length === 0}
               onClick={() => setPage((p) => p + 1)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-full bg-[#1D2026] text-[#E2E2E9] border border-[#44474F]/70 hover:bg-[#272B33] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 h-9 text-xs sm:text-sm font-medium rounded-xl bg-[#11141A] text-[#ECEFF4] border border-white/[0.08] hover:bg-[#161A22] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               <span>Berikutnya</span>
               <ChevronRight className="w-4 h-4" aria-hidden="true" />

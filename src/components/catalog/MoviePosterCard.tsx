@@ -18,7 +18,7 @@ export function MoviePosterCard({ post, subtitle, onSelect }: MoviePosterCardPro
       onClick={() => onSelect(post)}
       className="group text-left w-full focus:outline-none cursor-pointer"
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl bg-[#1D2026] mui-elevation-1 transition-transform duration-200 ease-out group-hover:-translate-y-1">
+      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#11141A] border border-white/[0.07] group-hover:border-white/[0.16] transition-all duration-150 ease-out group-hover:-translate-y-0.5">
         {showImage ? (
           <img
             src={post.image}
@@ -29,25 +29,25 @@ export function MoviePosterCard({ post, subtitle, onSelect }: MoviePosterCardPro
             className="w-full h-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
           />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#272B33] to-[#191C22]">
-            <Film className="w-7 h-7 text-[#8E9099] mb-3" aria-hidden="true" />
-            <span className="text-xs text-[#C4C6D0] line-clamp-3 leading-snug">
+          <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#161A22] to-[#11141A]">
+            <Film className="w-6 h-6 text-[#6E7788] mb-2.5" aria-hidden="true" />
+            <span className="text-xs text-[#A6AEBE] line-clamp-3 leading-snug">
               {post.title}
             </span>
           </div>
         )}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[#A8C7FA]/0 group-hover:bg-[#A8C7FA]/[0.06] transition-colors duration-200"
+          className="pointer-events-none absolute inset-0 bg-[#A8C7FA]/0 group-hover:bg-[#A8C7FA]/[0.04] transition-colors duration-150"
         />
       </div>
 
       <div className="mt-2.5 px-0.5 space-y-0.5">
-        <h3 className="text-sm font-medium text-[#E2E2E9] leading-snug line-clamp-2 group-hover:text-[#A8C7FA] transition-colors">
+        <h3 className="text-[13px] font-medium text-[#ECEFF4] leading-snug line-clamp-2 group-hover:text-[#A8C7FA] transition-colors">
           {post.title}
         </h3>
         {subtitle && (
-          <p className="text-xs text-[#8E9099] truncate">{subtitle}</p>
+          <p className="text-xs text-[#6E7788] truncate">{subtitle}</p>
         )}
       </div>
     </button>

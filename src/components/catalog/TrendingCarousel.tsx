@@ -8,7 +8,6 @@ interface TrendingCarouselProps {
   sectionLabel?: string;
   loading: boolean;
   error: string | null;
-  pendingModerationCount: number;
   onSelectPost: (post: Post) => void;
   onRetry: () => void;
   onViewAll: () => void;
@@ -30,9 +29,9 @@ function TrendingCard({ post, rank, providerName, onSelect }: TrendingCardProps)
     <button
       type="button"
       onClick={() => onSelect(post)}
-      className="group shrink-0 snap-start w-[156px] sm:w-[176px] md:w-[192px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] rounded-2xl cursor-pointer"
+      className="group shrink-0 snap-start w-[152px] sm:w-[172px] md:w-[184px] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] rounded-xl cursor-pointer"
     >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-2xl bg-[#1D2026] mui-elevation-1 transition-transform duration-200 ease-out group-hover:-translate-y-1">
+      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-[#11141A] border border-white/[0.07] group-hover:border-white/[0.16] transition-all duration-150 ease-out group-hover:-translate-y-0.5">
         {showImage ? (
           <img
             src={post.image}
@@ -43,9 +42,9 @@ function TrendingCard({ post, rank, providerName, onSelect }: TrendingCardProps)
             className="w-full h-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
           />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#272B33] to-[#191C22]">
-            <Film className="w-7 h-7 text-[#8E9099] mb-3" aria-hidden="true" />
-            <span className="text-xs text-[#C4C6D0] line-clamp-3 leading-snug">
+          <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#161A22] to-[#11141A]">
+            <Film className="w-6 h-6 text-[#6E7788] mb-2.5" aria-hidden="true" />
+            <span className="text-xs text-[#A6AEBE] line-clamp-3 leading-snug">
               {post.title}
             </span>
           </div>
@@ -54,27 +53,27 @@ function TrendingCard({ post, rank, providerName, onSelect }: TrendingCardProps)
         {/* Measured bottom scrim for rank legibility */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#111318]/90 via-[#111318]/35 to-transparent"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0B0D11]/92 via-[#0B0D11]/35 to-transparent"
         />
 
         <span
           aria-label={`Peringkat ${rank}`}
-          className="pointer-events-none absolute bottom-2.5 left-3 font-display text-2xl font-bold leading-none tracking-tight tabular-nums text-[#E2E2E9]/95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)]"
+          className="pointer-events-none absolute bottom-2.5 left-3 font-mono text-xl font-semibold leading-none tracking-tight tabular-nums text-[#ECEFF4]/95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]"
         >
           {formattedRank}
         </span>
 
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[#A8C7FA]/0 group-hover:bg-[#A8C7FA]/[0.06] transition-colors duration-200"
+          className="pointer-events-none absolute inset-0 bg-[#A8C7FA]/0 group-hover:bg-[#A8C7FA]/[0.04] transition-colors duration-150"
         />
       </div>
 
       <div className="mt-2.5 px-0.5 space-y-0.5">
-        <h3 className="text-sm font-medium text-[#E2E2E9] leading-snug line-clamp-2 group-hover:text-[#A8C7FA] transition-colors">
+        <h3 className="text-[13px] font-medium text-[#ECEFF4] leading-snug line-clamp-2 group-hover:text-[#A8C7FA] transition-colors">
           {post.title}
         </h3>
-        <p className="text-xs text-[#8E9099] truncate">{providerName}</p>
+        <p className="text-xs text-[#6E7788] truncate">{providerName}</p>
       </div>
     </button>
   );
@@ -86,7 +85,6 @@ export function TrendingCarousel({
   sectionLabel,
   loading,
   error,
-  pendingModerationCount,
   onSelectPost,
   onRetry,
   onViewAll,
@@ -132,8 +130,7 @@ export function TrendingCarousel({
     });
   };
 
-  // Hide empty section only when completely finished and nothing is pending or errored
-  if (!loading && !error && posts.length === 0 && pendingModerationCount === 0) {
+  if (!loading && !error && posts.length === 0) {
     return null;
   }
 
@@ -144,26 +141,26 @@ export function TrendingCarousel({
         <div className="min-w-0 space-y-0.5">
           <h2
             id="trending-now-heading"
-            className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#E2E2E9]"
+            className="font-display text-base sm:text-lg font-semibold tracking-tight text-[#ECEFF4]"
           >
             Trending Now
           </h2>
-          <p className="text-xs text-[#8E9099] truncate">
+          <p className="text-xs text-[#6E7788] truncate">
             <span>{sectionLabel || 'Populer & Rilisan Terbaru'}</span>
             <span className="mx-1.5" aria-hidden="true">·</span>
-            <span className="text-[#C4C6D0]">{providerName}</span>
+            <span className="text-[#A6AEBE]">{providerName}</span>
           </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {!loading && !error && posts.length > 0 && (
-            <div className="hidden sm:flex items-center gap-1.5">
+            <div className="hidden sm:flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => scrollByViewport(-1)}
                 disabled={!canScrollLeft}
                 aria-label="Geser Trending Now ke kiri"
-                className="w-10 h-10 rounded-full bg-[#1D2026] border border-[#44474F]/70 text-[#E2E2E9] hover:bg-[#272B33] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-[#11141A] border border-white/[0.08] text-[#ECEFF4] hover:bg-[#161A22] hover:border-white/[0.15] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -172,7 +169,7 @@ export function TrendingCarousel({
                 onClick={() => scrollByViewport(1)}
                 disabled={!canScrollRight}
                 aria-label="Geser Trending Now ke kanan"
-                className="w-10 h-10 rounded-full bg-[#1D2026] border border-[#44474F]/70 text-[#E2E2E9] hover:bg-[#272B33] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-[#11141A] border border-white/[0.08] text-[#ECEFF4] hover:bg-[#161A22] hover:border-white/[0.15] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -182,7 +179,7 @@ export function TrendingCarousel({
           <button
             type="button"
             onClick={onViewAll}
-            className="min-h-[40px] px-2 text-xs font-medium text-[#A8C7FA] hover:text-[#D3E3FD] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-8 px-2.5 text-xs font-medium text-[#A8C7FA] hover:text-[#CBE3FF] hover:bg-white/[0.04] rounded-lg transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span>Lihat semua</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -200,38 +197,24 @@ export function TrendingCarousel({
           {Array.from({ length: 7 }).map((_, idx) => (
             <div
               key={idx}
-              className="shrink-0 w-[156px] sm:w-[176px] md:w-[192px] space-y-2.5 animate-pulse"
+              className="shrink-0 w-[152px] sm:w-[172px] md:w-[184px] space-y-2.5 animate-pulse"
             >
-              <div className="aspect-[2/3] w-full rounded-2xl bg-[#1D2026]" />
-              <div className="h-3.5 w-4/5 rounded-md bg-[#1D2026]" />
-              <div className="h-3 w-1/2 rounded-md bg-[#191C22]" />
+              <div className="aspect-[2/3] w-full rounded-xl bg-[#161A22] border border-white/[0.05]" />
+              <div className="h-3.5 w-4/5 rounded-md bg-[#161A22]" />
+              <div className="h-3 w-1/2 rounded-md bg-[#11141A]" />
             </div>
           ))}
         </div>
       ) : error ? (
-        <div className="rounded-2xl border border-white/[0.08] bg-[#191C22] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs sm:text-sm text-[#C4C6D0]">{error}</p>
+        <div className="rounded-xl border border-white/[0.07] bg-[#11141A] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs sm:text-sm text-[#A6AEBE]">{error}</p>
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-full bg-[#272B33] text-[#E2E2E9] hover:bg-[#32363F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#1E232E] text-[#ECEFF4] hover:bg-[#272D3B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Coba lagi</span>
-          </button>
-        </div>
-      ) : posts.length === 0 && pendingModerationCount > 0 ? (
-        <div className="rounded-2xl border border-white/[0.08] bg-[#191C22] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs sm:text-sm text-[#C4C6D0]">
-            Memverifikasi daftar Trending Now di latar belakang...
-          </p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-full bg-[#272B33] text-[#E2E2E9] hover:bg-[#32363F] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Segarkan</span>
           </button>
         </div>
       ) : (
@@ -250,7 +233,7 @@ export function TrendingCarousel({
                 scrollByViewport(-1);
               }
             }}
-            className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth pb-2 pt-1 -mx-1 px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA]/60 rounded-2xl"
+            className="flex gap-4 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth pb-2 pt-1 -mx-1 px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA]/60 rounded-xl"
           >
             {posts.map((post, idx) => (
               <TrendingCard
@@ -267,13 +250,13 @@ export function TrendingCarousel({
           {canScrollLeft && (
             <div
               aria-hidden="true"
-              className="hidden sm:block pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-[#111318] to-transparent"
+              className="hidden sm:block pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-[#0B0D11] to-transparent"
             />
           )}
           {canScrollRight && (
             <div
               aria-hidden="true"
-              className="hidden sm:block pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-[#111318] to-transparent"
+              className="hidden sm:block pointer-events-none absolute inset-y-0 right-0 w-12 bg-gradient-to-l from-[#0B0D11] to-transparent"
             />
           )}
         </div>

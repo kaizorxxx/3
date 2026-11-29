@@ -132,7 +132,6 @@ export function GenreCategorySection({
     const baseSlice = genres.slice(0, DEFAULT_VISIBLE_COUNT);
     if (!activeFilter) return baseSlice;
 
-    // Keep currently active genre visible even when collapsed
     const activeIndex = genres.findIndex((g) => g.filter === activeFilter);
     if (activeIndex >= DEFAULT_VISIBLE_COUNT) {
       return [...baseSlice.slice(0, DEFAULT_VISIBLE_COUNT - 1), genres[activeIndex]];
@@ -151,11 +150,11 @@ export function GenreCategorySection({
         <div className="min-w-0 space-y-0.5">
           <h2
             id="genre-categories-heading"
-            className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#E2E2E9]"
+            className="font-display text-base sm:text-lg font-semibold tracking-tight text-[#ECEFF4]"
           >
             Kategori Genre
           </h2>
-          <p className="text-xs text-[#8E9099] truncate">
+          <p className="text-xs text-[#6E7788] truncate">
             {loading && genres.length === 0 ? (
               <span>Memuat daftar genre...</span>
             ) : (
@@ -164,7 +163,7 @@ export function GenreCategorySection({
                 <span className="mx-1.5" aria-hidden="true">
                   ·
                 </span>
-                <span className="text-[#C4C6D0]">{providerName}</span>
+                <span className="text-[#A6AEBE]">{providerName}</span>
               </>
             )}
           </p>
@@ -176,7 +175,7 @@ export function GenreCategorySection({
               type="button"
               onClick={() => setExpanded((prev) => !prev)}
               aria-expanded={expanded}
-              className="min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-full bg-[#1D2026] text-[#C4C6D0] border border-[#44474F]/70 hover:text-[#E2E2E9] hover:bg-[#272B33] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer"
+              className="h-8 px-3 text-xs font-medium rounded-lg bg-[#11141A] text-[#A6AEBE] border border-white/[0.08] hover:text-[#ECEFF4] hover:bg-[#161A22] hover:border-white/[0.15] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer"
             >
               {expanded ? (
                 <>
@@ -185,7 +184,7 @@ export function GenreCategorySection({
                 </>
               ) : (
                 <>
-                  <span>Semua genre ({genres.length})</span>
+                  <span>Semua ({genres.length})</span>
                   <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                 </>
               )}
@@ -195,7 +194,7 @@ export function GenreCategorySection({
           <button
             type="button"
             onClick={onViewAllCatalog}
-            className="min-h-[40px] px-2 text-xs font-medium text-[#A8C7FA] hover:text-[#D3E3FD] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] rounded-lg cursor-pointer"
+            className="h-8 px-2.5 text-xs font-medium text-[#A8C7FA] hover:text-[#CBE3FF] hover:bg-white/[0.04] rounded-lg transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer"
           >
             <span>Lihat katalog</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -203,22 +202,22 @@ export function GenreCategorySection({
         </div>
       </div>
 
-      {/* Loading Skeleton or Genre Cards Grid */}
+      {/* Loading Skeleton or Compact SaaS Genre Tiles */}
       {loading && genres.length === 0 ? (
         <div
           aria-busy="true"
           aria-label="Memuat kategori genre"
-          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5"
         >
           {Array.from({ length: DEFAULT_VISIBLE_COUNT }).map((_, idx) => (
             <div
               key={idx}
-              className="h-[68px] rounded-2xl bg-[#191C22] border border-white/[0.06] px-4 flex items-center gap-3 animate-pulse"
+              className="h-[60px] rounded-xl bg-[#11141A] border border-white/[0.06] px-3.5 flex items-center gap-3 animate-pulse"
             >
-              <div className="w-10 h-10 rounded-xl bg-[#272B33] shrink-0" />
+              <div className="w-9 h-9 rounded-lg bg-[#161A22] shrink-0" />
               <div className="flex-1 space-y-2">
-                <div className="h-3.5 w-2/3 rounded bg-[#272B33]" />
-                <div className="h-2.5 w-4/5 rounded bg-[#1D2026]" />
+                <div className="h-3.5 w-2/3 rounded bg-[#161A22]" />
+                <div className="h-2.5 w-4/5 rounded bg-[#11141A]" />
               </div>
             </div>
           ))}
@@ -227,7 +226,7 @@ export function GenreCategorySection({
         <div
           role="group"
           aria-label="Pilih genre film"
-          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5"
         >
           {visibleGenres.map((genre) => {
             const isActive = activeFilter === genre.filter;
@@ -239,29 +238,29 @@ export function GenreCategorySection({
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => onSelectGenre(genre)}
-                className={`group min-h-[64px] w-full rounded-2xl px-3.5 py-3 text-left flex items-center gap-3 transition-all duration-150 ease-out active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer ${
+                className={`group min-h-[60px] w-full rounded-xl px-3.5 py-2.5 text-left flex items-center gap-3 transition-all duration-150 ease-out active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A8C7FA] cursor-pointer ${
                   isActive
-                    ? 'bg-[#004A77]/75 border border-[#A8C7FA]/50 text-[#C2E7FF] mui-elevation-1'
-                    : 'bg-[#191C22] border border-white/[0.08] text-[#E2E2E9] hover:bg-[#1D2026] hover:border-white/[0.15]'
+                    ? 'bg-[#163052] border border-[#A8C7FA]/35 text-[#CBE3FF]'
+                    : 'bg-[#11141A] border border-white/[0.07] text-[#ECEFF4] hover:bg-[#161A22] hover:border-white/[0.15]'
                 }`}
               >
                 <span
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                     isActive
-                      ? 'bg-[#A8C7FA]/20 text-[#C2E7FF]'
-                      : 'bg-[#272B33] text-[#A8C7FA] group-hover:bg-[#32363F]'
+                      ? 'bg-[#A8C7FA]/20 text-[#CBE3FF]'
+                      : 'bg-[#161A22] text-[#A8C7FA] group-hover:bg-[#1E232E]'
                   }`}
                 >
-                  <Icon className="w-[18px] h-[18px]" aria-hidden={true} />
+                  <Icon className="w-4 h-4" aria-hidden={true} />
                 </span>
 
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium leading-snug truncate">
+                  <span className="block text-[13px] font-medium leading-snug truncate">
                     {genre.title}
                   </span>
                   <span
-                    className={`block text-xs leading-snug truncate mt-0.5 ${
-                      isActive ? 'text-[#C2E7FF]/80' : 'text-[#8E9099]'
+                    className={`block text-[11px] leading-snug truncate mt-0.5 ${
+                      isActive ? 'text-[#CBE3FF]/80' : 'text-[#6E7788]'
                     }`}
                   >
                     {isActive ? 'Genre aktif' : tagline}
@@ -270,13 +269,10 @@ export function GenreCategorySection({
 
                 <span className="shrink-0">
                   {isActive ? (
-                    <Check
-                      className="w-4 h-4 text-[#C2E7FF]"
-                      aria-hidden="true"
-                    />
+                    <Check className="w-4 h-4 text-[#CBE3FF]" aria-hidden="true" />
                   ) : (
                     <ChevronRight
-                      className="w-4 h-4 text-[#8E9099] group-hover:text-[#A8C7FA] group-hover:translate-x-0.5 transition-transform duration-150"
+                      className="w-4 h-4 text-[#6E7788] group-hover:text-[#A8C7FA] group-hover:translate-x-0.5 transition-transform duration-150"
                       aria-hidden="true"
                     />
                   )}

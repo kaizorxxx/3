@@ -1,10 +1,5 @@
 import express, { Router, type Request, type Response } from 'express';
-import {
-  clearAllowedStreams,
-  registerAllowedStreamUrl,
-  revokeAllowedStreamsByContentId,
-  setStreamModerationChecker,
-} from './streamAllowlist.js';
+import { registerAllowedStreamUrl } from './streamAllowlist.js';
 import { handleMediaRelay, mediaRegistry } from './mediaRelay.ts';
 import {
   parseDohConfigFromHeaders,
@@ -12,16 +7,11 @@ import {
   testDohResolution,
 } from './dnsResolver.ts';
 import {
-  adminActionBodySchema,
-  adminEmergencyBlockSchema,
-  adminModerationListQuerySchema,
-  adminPasswordSchema,
   catalogQuerySchema,
   createRateLimiter,
   episodesQuerySchema,
   isSafeProviderLink,
   metaQuerySchema,
-  moderationValidateBatchSchema,
   sanitizeImageUrl,
   sanitizeMediaUrl,
   searchQuerySchema,
@@ -29,11 +19,6 @@ import {
   TtlCache,
 } from './security.ts';
 import { providerRuntime, ProviderRuntimeError } from './providerRuntime.ts';
-import {
-  moderationService as defaultModerationService,
-  type ModerationService,
-} from './moderation/moderationService.ts';
-import type { AuthenticatedAdminRequest } from './moderation/adminAuth.ts';
 import type { CatalogItem, EpisodeLink, Info, Post, SafeStream, Stream } from './types.ts';
 
 interface CachedRawCatalog {
@@ -55,7 +40,6 @@ export interface ProviderRuntimeLike {
 }
 
 export interface ProviderAdapterRouterDeps {
-  moderation?: ModerationService;
   runtime?: ProviderRuntimeLike;
 }
 
@@ -145,10 +129,10 @@ function sanitizeEpisode(ep: EpisodeLink): EpisodeLink | null {
 }
 
 /**
- * Registers valid stream & subtitle URLs inside the server-side media relay bound to
- * the moderated parent `contentId` so blocking content immediately revokes live playback.
+ * Registers valid stream & subtitle URLs inside the server-side media relay
+ * so headers and CORS are handled reliably without exposing private hosts.
  */
-function sanitizeStream(stream: Stream, contentId: string): SafeStream | null {
+function sanitizeStream(stream: Stream): SafeStream | null {
   if (!stream || typeof stream.link !== 'string') return null;
   const safeUrl = sanitizeMediaUrl(stream.link);
   if (!safeUrl) return null;
@@ -171,10 +155,9 @@ function sanitizeStream(stream: Stream, contentId: string): SafeStream | null {
     headers: streamHeaders,
     kind: 'media',
     streamType: resolvedType,
-    contentId,
   });
   if (!mediaToken) return null;
-  registerAllowedStreamUrl(safeUrl, streamHeaders, contentId);
+  registerAllowedStreamUrl(safeUrl, streamHeaders);
 
   const subtitles = Array.isArray(stream.subtitles)
     ? stream.subtitles
@@ -185,10 +168,9 @@ function sanitizeStream(stream: Stream, contentId: string): SafeStream | null {
             url: uri,
             headers: streamHeaders,
             kind: 'subtitle',
-            contentId,
           });
           if (!subToken) return null;
-          registerAllowedStreamUrl(uri, streamHeaders, contentId);
+          registerAllowedStreamUrl(uri, streamHeaders);
           return {
             title: (sub.title || sub.language || 'Subtitle').trim(),
             language: typeof sub.language === 'string' ? sub.language.trim() : undefined,
@@ -272,31 +254,13 @@ function buildAllowedOrigins(req: Request): Set<string> {
 
 export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}): Router {
   const router = Router();
-  const moderation = deps.moderation ?? defaultModerationService;
   const runtime = deps.runtime ?? providerRuntime;
 
   const rawCatalogCache = new TtlCache<CachedRawCatalog>(cacheTtlMs, 200);
   const rawSearchCache = new TtlCache<Post[]>(cacheTtlMs, 200);
   const rawMetaCache = new TtlCache<Info>(cacheTtlMs * 2, 200);
 
-  // Immediately invalidate public caches and revoke live stream tokens whenever moderation changes
-  moderation.onCacheInvalidate((contentId) => {
-    rawCatalogCache.clear();
-    rawSearchCache.clear();
-    rawMetaCache.clear();
-    if (contentId === '*') {
-      mediaRegistry.clearAll();
-      clearAllowedStreams();
-    } else {
-      mediaRegistry.revokeByContentId(contentId);
-      revokeAllowedStreamsByContentId(contentId);
-    }
-  });
-
-  // Bind external /api/proxy-stream allowlist live moderation verification
-  setStreamModerationChecker((contentId: string) => moderation.isContentApprovedById(contentId));
-
-  // Explicit CORS middleware (strict origin allowlist — never wildcard for authenticated routes)
+  // Explicit CORS middleware (strict origin allowlist)
   router.use((req: Request, res: Response, next) => {
     const origin = req.headers.origin;
     const isMediaRoute = req.path.startsWith('/proxy/stream/') || req.path.startsWith('/media/');
@@ -314,7 +278,7 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
     );
     res.setHeader(
       'Access-Control-Expose-Headers',
-      'Content-Length, Content-Range, Accept-Ranges, Content-Type, X-Valora-Stream-Format, X-Moderation-Filter-Ms'
+      'Content-Length, Content-Range, Accept-Ranges, Content-Type, X-Valora-Stream-Format'
     );
     res.setHeader('Access-Control-Max-Age', '86400');
 
@@ -340,38 +304,26 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
     maxRequests: 600,
   });
 
-  const liveModerationCheck = (cid: string) => moderation.isContentApprovedById(cid);
-
-  // Token-scoped server-side stream proxy routes with live moderation re-check
+  // Token-scoped server-side stream proxy routes
   router.get('/proxy/stream/:token', mediaLimiter, (req: Request, res: Response) => {
-    void handleMediaRelay(req, res, liveModerationCheck);
+    void handleMediaRelay(req, res);
   });
 
   router.head('/proxy/stream/:token', mediaLimiter, (req: Request, res: Response) => {
-    void handleMediaRelay(req, res, liveModerationCheck);
+    void handleMediaRelay(req, res);
   });
 
   router.get('/media/:token', mediaLimiter, (req: Request, res: Response) => {
-    void handleMediaRelay(req, res, liveModerationCheck);
+    void handleMediaRelay(req, res);
   });
 
   router.head('/media/:token', mediaLimiter, (req: Request, res: Response) => {
-    void handleMediaRelay(req, res, liveModerationCheck);
+    void handleMediaRelay(req, res);
   });
 
   const apiLimiter = createRateLimiter({
     windowMs: 60_000,
     maxRequests: 240,
-  });
-
-  const adminAuthLimiter = createRateLimiter({
-    windowMs: 15 * 60_000,
-    maxRequests: 15,
-  });
-
-  const adminApiLimiter = createRateLimiter({
-    windowMs: 60_000,
-    maxRequests: 60,
   });
 
   router.use(apiLimiter);
@@ -415,35 +367,7 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
     });
   });
 
-  router.get('/moderation/metrics', (_req: Request, res: Response) => {
-    res.json({
-      ok: true,
-      metrics: moderation.getMetrics(),
-      indexPlans: moderation.explainIndexPlans(),
-      migration: moderation.repository.migrationSummary,
-    });
-  });
-
-  // Batch revalidation for client-stored Watch History, Watchlist/Favorites, and Downloads
-  router.post('/moderation/validate-batch', (req: Request, res: Response) => {
-    const parsed = moderationValidateBatchSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        ok: false,
-        code: 'INVALID_INPUT',
-        message: parsed.error.issues[0]?.message || 'Daftar validasi moderasi tidak valid.',
-      });
-      return;
-    }
-
-    const results = moderation.validateSavedItemsBatch(parsed.data.items);
-    res.json({
-      ok: true,
-      results,
-    });
-  });
-
-  // Shared fail-closed handler for Catalog, Homepage, Genre filters, and Discovery lists
+  // Shared handler for Catalog, Homepage, Genre filters, and Discovery lists
   const handleCatalogOrDiscovery = async (
     req: Request,
     res: Response,
@@ -462,28 +386,19 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
     const { provider, filter, page, limit } = parsed.data;
     const requestedFilter = typeof req.query.filter === 'string' ? (filter ?? '') : undefined;
 
-    if (requestedFilter && moderation.isCategoryFilterBlocked(requestedFilter)) {
-      res.status(403).json({
-        ok: false,
-        code: 'CONTENT_BLOCKED',
-        message: 'Kategori atau filter yang diminta tidak diizinkan oleh kebijakan moderasi konten.',
-      });
-      return;
-    }
-
     try {
       const definitions = await runtime.getCatalogDefinitions(provider);
-      const safeCatalog = moderation.filterCatalogDefinitions(definitions.catalog);
-      const safeGenres = moderation.filterCatalogDefinitions(definitions.genres);
+      const catalog = definitions.catalog;
+      const genres = definitions.genres;
 
       let effectiveFilter =
-        requestedFilter !== undefined ? requestedFilter : (safeCatalog[0]?.filter ?? '');
+        requestedFilter !== undefined ? requestedFilter : (catalog[0]?.filter ?? '');
       let matchedLabel: string | undefined =
-        safeCatalog.find((item) => item.filter === effectiveFilter)?.title ??
-        safeGenres.find((item) => item.filter === effectiveFilter)?.title;
+        catalog.find((item) => item.filter === effectiveFilter)?.title ??
+        genres.find((item) => item.filter === effectiveFilter)?.title;
 
-      // For discovery aliases, try matching a relevant safe provider section if no filter was supplied
-      if (requestedFilter === undefined && section !== 'catalog' && safeCatalog.length > 0) {
+      // For discovery aliases, try matching a relevant provider section if no filter was supplied
+      if (requestedFilter === undefined && section !== 'catalog' && catalog.length > 0) {
         const prioritizedMatchers: Record<Exclude<typeof section, 'catalog'>, RegExp[]> = {
           recommendations: [/recommend|featured|pilihan/i, /top|best|popular/i],
           trending: [/trend|hot|viral/i, /popular|top|best|featured/i, /latest|new|recent|terbaru/i],
@@ -492,23 +407,14 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
         };
         let matched: CatalogItem | undefined;
         for (const pattern of prioritizedMatchers[section]) {
-          matched = safeCatalog.find(
+          matched = catalog.find(
             (item) => pattern.test(item.title) || pattern.test(item.filter)
           );
           if (matched) break;
         }
-        const chosen = matched ?? safeCatalog[0];
+        const chosen = matched ?? catalog[0];
         effectiveFilter = chosen.filter;
         matchedLabel = chosen.title;
-      }
-
-      if (effectiveFilter && moderation.isCategoryFilterBlocked(effectiveFilter)) {
-        res.status(403).json({
-          ok: false,
-          code: 'CONTENT_BLOCKED',
-          message: 'Kategori konten ini diblokir oleh kebijakan moderasi.',
-        });
-        return;
       }
 
       const cacheKey = `catalog:${provider}:${effectiveFilter}:${page}`;
@@ -525,18 +431,15 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
           .filter((p): p is Post => p !== null);
 
         rawEntry = {
-          catalog: safeCatalog,
-          genres: safeGenres,
+          catalog,
+          genres,
           posts: sanitizedPosts,
         };
         rawCatalogCache.set(cacheKey, rawEntry);
       }
 
-      // Live non-blocking fail-closed content moderation filter (L1 cache + indexed SQLite only)
-      const safety = moderation.filterPosts(provider, rawEntry.posts, effectiveFilter);
-      const paginatedPosts = safety.approved.slice(0, limit);
+      const paginatedPosts = rawEntry.posts.slice(0, limit);
 
-      res.setHeader('X-Moderation-Filter-Ms', safety.filterDurationMs.toFixed(3));
       res.json({
         ok: true,
         section,
@@ -545,26 +448,15 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
         filterLabel: matchedLabel,
         page,
         limit,
-        catalog: safeCatalog,
-        genres: safeGenres,
+        catalog,
+        genres,
         posts: paginatedPosts,
         pagination: {
           page,
           limit,
           returned: paginatedPosts.length,
-          totalApproved: safety.approvedCount,
-          totalRaw: safety.totalInput,
-          hasNextPage: rawEntry.posts.length >= limit || safety.approvedCount > limit,
-        },
-        moderation: {
-          approvedCount: safety.approvedCount,
-          pendingCount: safety.pendingCount,
-          restrictedCount: safety.restrictedCount,
-          blockedCount: safety.blockedCount,
-          needsRecheckCount: safety.needsRecheckCount,
-          errorCount: safety.needsRecheckCount,
-          enqueuedCount: safety.enqueuedCount,
-          filterDurationMs: Number(safety.filterDurationMs.toFixed(3)),
+          totalRaw: rawEntry.posts.length,
+          hasNextPage: rawEntry.posts.length >= limit,
         },
       });
     } catch (error) {
@@ -594,39 +486,6 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
 
     const { provider, q, page, limit } = parsed.data;
 
-    // Strict fail-closed policy on explicitly adult/sexual search queries
-    if (moderation.isSearchQueryBlocked(q)) {
-      res.setHeader('X-Moderation-Filter-Ms', '0.010');
-      res.json({
-        ok: true,
-        provider,
-        query: q,
-        page,
-        limit,
-        posts: [],
-        pagination: {
-          page,
-          limit,
-          returned: 0,
-          totalApproved: 0,
-          totalRaw: 0,
-          hasNextPage: false,
-        },
-        moderation: {
-          approvedCount: 0,
-          pendingCount: 0,
-          restrictedCount: 0,
-          blockedCount: 0,
-          needsRecheckCount: 0,
-          errorCount: 0,
-          enqueuedCount: 0,
-          blockedQuery: true,
-          filterDurationMs: 0.01,
-        },
-      });
-      return;
-    }
-
     try {
       const cacheKey = `search:${provider}:${q.toLowerCase()}:${page}`;
       let rawPosts = rawSearchCache.get(cacheKey);
@@ -642,10 +501,8 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
         rawSearchCache.set(cacheKey, rawPosts);
       }
 
-      const safety = moderation.filterPosts(provider, rawPosts);
-      const paginatedPosts = safety.approved.slice(0, limit);
+      const paginatedPosts = rawPosts.slice(0, limit);
 
-      res.setHeader('X-Moderation-Filter-Ms', safety.filterDurationMs.toFixed(3));
       res.json({
         ok: true,
         provider,
@@ -657,19 +514,8 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
           page,
           limit,
           returned: paginatedPosts.length,
-          totalApproved: safety.approvedCount,
-          totalRaw: safety.totalInput,
-          hasNextPage: rawPosts.length >= limit || safety.approvedCount > limit,
-        },
-        moderation: {
-          approvedCount: safety.approvedCount,
-          pendingCount: safety.pendingCount,
-          restrictedCount: safety.restrictedCount,
-          blockedCount: safety.blockedCount,
-          needsRecheckCount: safety.needsRecheckCount,
-          errorCount: safety.needsRecheckCount,
-          enqueuedCount: safety.enqueuedCount,
-          filterDurationMs: Number(safety.filterDurationMs.toFixed(3)),
+          totalRaw: rawPosts.length,
+          hasNextPage: rawPosts.length >= limit,
         },
       });
     } catch (error) {
@@ -699,35 +545,10 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
         rawMetaCache.set(cacheKey, meta);
       }
 
-      const verdict = moderation.checkMeta(provider, link, meta);
-      res.setHeader('X-Moderation-Filter-Ms', verdict.filterDurationMs.toFixed(3));
-
-      if (!verdict.allowed) {
-        if (verdict.httpStatus === 403) {
-          res.status(403).json({
-            ok: false,
-            code: verdict.code,
-            status: verdict.status,
-            message: 'Konten ini tidak tersedia karena tidak memenuhi kebijakan keamanan konten.',
-          });
-          return;
-        }
-
-        res.status(202).json({
-          ok: false,
-          code: 'CONTENT_PENDING_MODERATION',
-          status: verdict.status,
-          message:
-            'Keamanan konten sedang diverifikasi di latar belakang. Silakan muat ulang sebentar.',
-        });
-        return;
-      }
-
       res.json({
         ok: true,
         provider,
         link,
-        contentId: verdict.contentId,
         meta,
       });
     } catch (error) {
@@ -750,38 +571,19 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
       return;
     }
 
-    const { provider, url, contentLink } = parsed.data;
-
-    // Strict fail-closed parent moderation verification BEFORE contacting provider
-    const verdict = moderation.verifyEpisodeEndpointAccess(provider, url, contentLink);
-    res.setHeader('X-Moderation-Filter-Ms', verdict.filterDurationMs.toFixed(3));
-    if (!verdict.allowed || !verdict.contentId) {
-      res.status(verdict.httpStatus).json({
-        ok: false,
-        code: verdict.code,
-        status: verdict.status,
-        message:
-          verdict.httpStatus === 403
-            ? 'Daftar episode ditolak karena konten belum disetujui atau diblokir oleh kebijakan moderasi.'
-            : 'Konten induk masih dalam proses verifikasi moderasi. Coba lagi sebentar.',
-      });
-      return;
-    }
+    const { provider, url } = parsed.data;
 
     try {
       const rawEpisodes = await runtime.getEpisodes({ providerId: provider, url });
-      const sanitizedEpisodes = rawEpisodes
+      const episodes = rawEpisodes
         .map(sanitizeEpisode)
         .filter((ep): ep is EpisodeLink => ep !== null);
-
-      const safeEpisodes = moderation.filterEpisodes(provider, verdict.contentId, sanitizedEpisodes);
 
       res.json({
         ok: true,
         provider,
         url,
-        contentId: verdict.contentId,
-        episodes: safeEpisodes,
+        episodes,
       });
     } catch (error) {
       handleApiError(res, error, `GET /api/episodes (${provider})`);
@@ -803,23 +605,7 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
       return;
     }
 
-    const { provider, link, contentLink, type } = parsed.data;
-
-    // Strict fail-closed verification BEFORE resolving streams or issuing playback tokens
-    const verdict = moderation.verifyStreamEndpointAccess(provider, link, contentLink);
-    res.setHeader('X-Moderation-Filter-Ms', verdict.filterDurationMs.toFixed(3));
-    if (!verdict.allowed || !verdict.contentId) {
-      res.status(verdict.httpStatus).json({
-        ok: false,
-        code: verdict.code,
-        status: verdict.status,
-        message:
-          verdict.httpStatus === 403
-            ? 'Pemutaran ditolak karena konten diblokir atau belum disetujui oleh sistem moderasi.'
-            : 'Konten sedang dalam proses moderasi. Silakan coba lagi beberapa saat.',
-      });
-      return;
-    }
+    const { provider, link, type } = parsed.data;
 
     try {
       const rawStreams = await runtime.getStream({
@@ -829,7 +615,7 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
       });
 
       const streams = rawStreams
-        .map((s) => sanitizeStream(s, verdict.contentId!))
+        .map((s) => sanitizeStream(s))
         .filter((s): s is SafeStream => s !== null);
 
       res.json({
@@ -837,322 +623,12 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
         provider,
         link,
         type,
-        contentId: verdict.contentId,
         streams,
       });
     } catch (error) {
       handleApiError(res, error, `GET /api/streams (${provider})`);
     }
   });
-
-  // ===========================================================================
-  // Admin Authentication & Moderation Management API (Protected & Audited)
-  // ===========================================================================
-
-  router.get('/admin/auth/status', (_req: Request, res: Response) => {
-    res.json({
-      ok: true,
-      ...moderation.adminAuth.getAuthMode(),
-    });
-  });
-
-  router.post('/admin/auth/setup', adminAuthLimiter, (req: Request, res: Response) => {
-    const parsed = adminPasswordSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        ok: false,
-        code: 'INVALID_INPUT',
-        message: parsed.error.issues[0]?.message || 'Password wajib diisi.',
-      });
-      return;
-    }
-
-    const result = moderation.adminAuth.claimInitialPassword(parsed.data.password);
-    if (!result.ok) {
-      res.status(400).json({
-        ok: false,
-        code: 'ADMIN_SETUP_REJECTED',
-        message: result.error || 'Gagal menyiapkan password admin.',
-      });
-      return;
-    }
-
-    const session = moderation.adminAuth.issueToken('admin');
-    res.json({
-      ok: true,
-      token: session.token,
-      expiresAt: session.expiresAt,
-      message: 'Password admin berhasil disimpan. Anda telah masuk ke dashboard moderasi.',
-    });
-  });
-
-  router.post('/admin/auth/login', adminAuthLimiter, (req: Request, res: Response) => {
-    const parsed = adminPasswordSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({
-        ok: false,
-        code: 'INVALID_INPUT',
-        message: parsed.error.issues[0]?.message || 'Password wajib diisi.',
-      });
-      return;
-    }
-
-    const mode = moderation.adminAuth.getAuthMode();
-    if (mode.setupRequired) {
-      res.status(409).json({
-        ok: false,
-        code: 'ADMIN_SETUP_REQUIRED',
-        message: 'Akun admin belum dikonfigurasi. Lakukan setup password admin terlebih dahulu.',
-      });
-      return;
-    }
-
-    if (!moderation.adminAuth.verifyPassword(parsed.data.password)) {
-      res.status(401).json({
-        ok: false,
-        code: 'INVALID_CREDENTIALS',
-        message: 'Password admin tidak valid.',
-      });
-      return;
-    }
-
-    const session = moderation.adminAuth.issueToken('admin');
-    res.json({
-      ok: true,
-      token: session.token,
-      expiresAt: session.expiresAt,
-    });
-  });
-
-  router.post(
-    '/admin/auth/logout',
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const authHeader = req.headers.authorization || '';
-      const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-      moderation.adminAuth.revokeToken(token);
-      res.json({ ok: true });
-    }
-  );
-
-  router.get(
-    '/admin/moderation/records',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const parsed = adminModerationListQuerySchema.safeParse(req.query);
-      if (!parsed.success) {
-        res.status(400).json({
-          ok: false,
-          code: 'INVALID_INPUT',
-          message: parsed.error.issues[0]?.message || 'Parameter daftar moderasi tidak valid.',
-        });
-        return;
-      }
-
-      const data = moderation.adminListRecords(parsed.data);
-      res.json({
-        ok: true,
-        ...data,
-        page: parsed.data.page,
-        limit: parsed.data.limit,
-      });
-    }
-  );
-
-  router.get(
-    '/admin/moderation/records/:contentId',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const contentId = decodeURIComponent(String(req.params.contentId || '')).trim();
-      if (!contentId || contentId.length > 160) {
-        res.status(400).json({
-          ok: false,
-          code: 'INVALID_INPUT',
-          message: 'Content ID tidak valid.',
-        });
-        return;
-      }
-
-      const detail = moderation.adminGetRecordDetail(contentId);
-      if (!detail) {
-        res.status(404).json({
-          ok: false,
-          code: 'CONTENT_NOT_FOUND',
-          message: 'Rekaman moderasi tidak ditemukan.',
-        });
-        return;
-      }
-
-      res.json({
-        ok: true,
-        ...detail,
-      });
-    }
-  );
-
-  router.get(
-    '/admin/moderation/history',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
-      res.json({
-        ok: true,
-        history: moderation.adminGetRecentHistory(limit),
-      });
-    }
-  );
-
-  router.get(
-    '/admin/moderation/metrics',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (_req: AuthenticatedAdminRequest, res: Response) => {
-      res.json({
-        ok: true,
-        metrics: moderation.getMetrics(),
-        indexPlans: moderation.explainIndexPlans(),
-        migration: moderation.repository.migrationSummary,
-      });
-    }
-  );
-
-  router.post(
-    '/admin/moderation/records/:contentId/approve',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const contentId = decodeURIComponent(String(req.params.contentId || '')).trim();
-      const parsed = adminActionBodySchema.safeParse(req.body ?? {});
-      if (!contentId || !parsed.success) {
-        res.status(400).json({
-          ok: false,
-          code: 'INVALID_INPUT',
-          message: 'Permintaan approve tidak valid.',
-        });
-        return;
-      }
-
-      const result = moderation.adminApprove(
-        contentId,
-        req.adminActor || 'admin',
-        parsed.data.note || parsed.data.reason
-      );
-      if (!result.ok) {
-        const statusCode = result.code === 'POLICY_OVERRIDE_FORBIDDEN' ? 403 : 404;
-        res.status(statusCode).json(result);
-        return;
-      }
-      res.json(result);
-    }
-  );
-
-  router.post(
-    '/admin/moderation/records/:contentId/block',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const contentId = decodeURIComponent(String(req.params.contentId || '')).trim();
-      const parsed = adminActionBodySchema.safeParse(req.body ?? {});
-      if (!contentId || !parsed.success) {
-        res.status(400).json({
-          ok: false,
-          code: 'INVALID_INPUT',
-          message: 'Permintaan block tidak valid.',
-        });
-        return;
-      }
-
-      const result = moderation.adminBlock(
-        contentId,
-        req.adminActor || 'admin',
-        parsed.data.reason || parsed.data.note,
-        parsed.data.flags
-      );
-      if (!result.ok) {
-        res.status(404).json(result);
-        return;
-      }
-      res.json(result);
-    }
-  );
-
-  router.post(
-    '/admin/moderation/records/:contentId/recheck',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const contentId = decodeURIComponent(String(req.params.contentId || '')).trim();
-      const parsed = adminActionBodySchema.safeParse(req.body ?? {});
-      if (!contentId || !parsed.success) {
-        res.status(400).json({
-          ok: false,
-          code: 'INVALID_INPUT',
-          message: 'Permintaan recheck tidak valid.',
-        });
-        return;
-      }
-
-      const result = moderation.adminTriggerRecheck(
-        contentId,
-        req.adminActor || 'admin',
-        parsed.data.reason || parsed.data.note
-      );
-      if (!result.ok) {
-        res.status(404).json(result);
-        return;
-      }
-      res.json(result);
-    }
-  );
-
-  router.post(
-    '/admin/moderation/emergency-block',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const parsed = adminEmergencyBlockSchema.safeParse(req.body ?? {});
-      if (!parsed.success) {
-        res.status(400).json({
-          ok: false,
-          code: 'INVALID_INPUT',
-          message: parsed.error.issues[0]?.message || 'Parameter emergency block tidak valid.',
-        });
-        return;
-      }
-
-      if (parsed.data.link && !isSafeProviderLink(parsed.data.link)) {
-        res.status(400).json({
-          ok: false,
-          code: 'INVALID_INPUT',
-          message: 'Format link tidak valid.',
-        });
-        return;
-      }
-
-      const result = moderation.adminEmergencyBlock({
-        ...parsed.data,
-        actor: req.adminActor || 'admin',
-      });
-      if (!result.ok) {
-        res.status(400).json(result);
-        return;
-      }
-      res.json(result);
-    }
-  );
-
-  router.post(
-    '/admin/moderation/cleanup-cache',
-    adminApiLimiter,
-    moderation.adminAuth.requireAdminMiddleware,
-    (req: AuthenticatedAdminRequest, res: Response) => {
-      const result = moderation.adminCleanupCachesAndReevaluate(req.adminActor || 'admin');
-      res.json(result);
-    }
-  );
 
   return router;
 }
