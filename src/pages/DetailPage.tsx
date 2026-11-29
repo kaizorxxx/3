@@ -1,15 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
   BookmarkCheck,
+  Check,
   ChevronDown,
   Film,
+  Link2,
   Play,
   RefreshCw,
 } from 'lucide-react';
 import { DetailSkeleton, EmptyState, ErrorState } from '../components/states/StateViews';
 import { AdapterError, providerAdapter } from '../services/providerAdapter';
+import {
+  buildCanonicalTitleUrl,
+  cacheImdbRouteMapping,
+  normalizeImdbId,
+} from '../services/titleRouting';
 import type {
   AppRoute,
   ContentLink,
@@ -157,6 +164,7 @@ function formatVariantLabel(group: ContentLink, variantIdx: number): string {
 interface DetailPageProps {
   provider: string;
   link: string;
+  imdbId?: string;
   fallbackTitle?: string;
   fallbackImage?: string;
   inWatchlist: boolean;
@@ -167,6 +175,14 @@ interface DetailPageProps {
     image: string;
     type?: string;
   }) => void;
+  onResolvedTitle?: (payload: {
+    provider: string;
+    link: string;
+    imdbId?: string;
+    title?: string;
+    image?: string;
+  }) => void;
+  onCopyShareLink?: (url: string) => void;
   onNavigate: (route: AppRoute) => void;
   onBack: () => void;
 }
@@ -174,18 +190,24 @@ interface DetailPageProps {
 export function DetailPage({
   provider,
   link,
+  imdbId,
   fallbackTitle,
   fallbackImage,
   inWatchlist,
   onToggleWatchlist,
+  onResolvedTitle,
+  onCopyShareLink,
   onNavigate,
   onBack,
 }: DetailPageProps) {
   const [meta, setMeta] = useState<Info | null>(null);
+  const [resolvedLink, setResolvedLink] = useState(link);
+  const [matchedInProvider, setMatchedInProvider] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [posterError, setPosterError] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const [selectedLinkIdx, setSelectedLinkIdx] = useState(0);
   const [episodeSeasonFilter, setEpisodeSeasonFilter] = useState<string>('all');
@@ -193,7 +215,24 @@ export function DetailPage({
   const [episodesLoadingUrl, setEpisodesLoadingUrl] = useState<string | null>(null);
   const [episodesError, setEpisodesError] = useState<string | null>(null);
 
+  const onResolvedTitleRef = useRef(onResolvedTitle);
+  onResolvedTitleRef.current = onResolvedTitle;
+
+  const loadedSignatureRef = useRef<string | null>(null);
+  const normalizedRouteImdb = normalizeImdbId(imdbId);
+
   useEffect(() => {
+    const targetSignature = `${provider}::${link || ''}::${normalizedRouteImdb || ''}::${retryNonce}`;
+
+    // Skip redundant refetch if IMDb resolution just populated `link` for the exact same provider+imdbId
+    if (
+      link &&
+      normalizedRouteImdb &&
+      loadedSignatureRef.current === `${provider}::${link}::${normalizedRouteImdb}::${retryNonce}`
+    ) {
+      return;
+    }
+
     const controller = new AbortController();
     setLoading(true);
     setError(null);
@@ -202,29 +241,106 @@ export function DetailPage({
     setEpisodeSeasonFilter('all');
     setEpisodesByUrl({});
     setEpisodesError(null);
+    setResolvedLink(link);
+    setMatchedInProvider(true);
 
-    providerAdapter
-      .getMeta({ provider, link, signal: controller.signal })
-      .then((res) => {
-        setMeta(res.meta);
-      })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setError(
-          err instanceof AdapterError
-            ? err.message
-            : 'Gagal memuat metadata konten dari provider.'
-        );
-        setMeta(null);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
+    if (link) {
+      providerAdapter
+        .getMeta({ provider, link, title: fallbackTitle, signal: controller.signal })
+        .then((res) => {
+          const finalImdb = normalizeImdbId(res.meta.imdbId) || normalizedRouteImdb;
+          const mergedMeta: Info = finalImdb ? { ...res.meta, imdbId: finalImdb } : res.meta;
+          setMeta(mergedMeta);
+          setResolvedLink(link);
+          setMatchedInProvider(true);
+          loadedSignatureRef.current = `${provider}::${link}::${finalImdb || ''}::${retryNonce}`;
+
+          if (finalImdb) {
+            cacheImdbRouteMapping(finalImdb, {
+              provider,
+              link,
+              title: mergedMeta.title,
+              image: mergedMeta.poster || mergedMeta.image,
+            });
+          }
+
+          onResolvedTitleRef.current?.({
+            provider,
+            link,
+            imdbId: finalImdb,
+            title: mergedMeta.title,
+            image: mergedMeta.poster || mergedMeta.image,
+          });
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setError(
+            err instanceof AdapterError
+              ? err.message
+              : 'Gagal memuat metadata konten dari provider.'
+          );
+          setMeta(null);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setLoading(false);
+          }
+        });
+    } else if (normalizedRouteImdb) {
+      providerAdapter
+        .resolveTitleByImdb({
+          imdbId: normalizedRouteImdb,
+          provider,
+          signal: controller.signal,
+        })
+        .then((res) => {
+          const finalImdb = normalizeImdbId(res.imdbId) || normalizedRouteImdb;
+          const mergedMeta: Info = { ...res.meta, imdbId: finalImdb };
+          setMeta(mergedMeta);
+          setResolvedLink(res.link || '');
+          setMatchedInProvider(res.matchedInProvider);
+          loadedSignatureRef.current = `${res.provider}::${res.link || ''}::${finalImdb}::${retryNonce}`;
+
+          if (res.link) {
+            cacheImdbRouteMapping(finalImdb, {
+              provider: res.provider,
+              link: res.link,
+              title: mergedMeta.title,
+              image: mergedMeta.poster || mergedMeta.image,
+            });
+          }
+
+          onResolvedTitleRef.current?.({
+            provider: res.provider,
+            link: res.link || '',
+            imdbId: finalImdb,
+            title: mergedMeta.title,
+            image: mergedMeta.poster || mergedMeta.image,
+          });
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setError(
+            err instanceof AdapterError
+              ? err.message
+              : `Gagal memuat judul dengan IMDb ID ${normalizedRouteImdb}.`
+          );
+          setMeta(null);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setLoading(false);
+          }
+        });
+    } else {
+      loadedSignatureRef.current = targetSignature;
+      setError('Link konten atau IMDb ID tidak ditemukan.');
+      setMeta(null);
+      setLoading(false);
+    }
 
     return () => controller.abort();
-  }, [provider, link, retryNonce]);
+  }, [provider, link, normalizedRouteImdb, retryNonce]);
 
   const linkList: ContentLink[] = meta?.linkList || [];
   const { buckets: seasonBuckets, hasDetectedSeasons } = useMemo(
@@ -256,6 +372,9 @@ export function DetailPage({
     setEpisodeSeasonFilter('all');
   }, [selectedLinkIdx]);
 
+  const effectiveLink = resolvedLink || link;
+  const resolvedImdbId = normalizeImdbId(meta?.imdbId) || normalizedRouteImdb;
+
   // Fetch episodes automatically when selected season/group has episodesLink (FR-05)
   useEffect(() => {
     const epUrl = activeGroup?.episodesLink;
@@ -269,7 +388,12 @@ export function DetailPage({
     setEpisodesError(null);
 
     providerAdapter
-      .getEpisodes({ provider, url: epUrl, contentLink: link, signal: controller.signal })
+      .getEpisodes({
+        provider,
+        url: epUrl,
+        contentLink: effectiveLink || undefined,
+        signal: controller.signal,
+      })
       .then((res) => {
         setEpisodesByUrl((prev) => ({ ...prev, [epUrl]: res.episodes }));
       })
@@ -288,7 +412,7 @@ export function DetailPage({
       });
 
     return () => controller.abort();
-  }, [activeGroup?.episodesLink, provider, link, episodesByUrl]);
+  }, [activeGroup?.episodesLink, provider, effectiveLink, episodesByUrl]);
 
   const handlePlay = (
     playLink: string,
@@ -307,8 +431,9 @@ export function DetailPage({
     onNavigate({
       view: 'watch',
       provider,
-      contentLink: link,
+      contentLink: effectiveLink,
       playLink,
+      imdbId: resolvedImdbId,
       type: resolvedType,
       title: meta?.title || fallbackTitle || 'Konten',
       episodeTitle,
@@ -317,6 +442,21 @@ export function DetailPage({
       currentEpisodeIndex:
         queue && queue.length > 1 && typeof queueIndex === 'number' ? queueIndex : undefined,
     });
+  };
+
+  const handleCopyLink = async () => {
+    const sharePath = resolvedImdbId
+      ? buildCanonicalTitleUrl(resolvedImdbId, provider)
+      : window.location.pathname + window.location.search;
+    const shareUrl = `${window.location.origin}${sharePath}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      onCopyShareLink?.(sharePath);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      onCopyShareLink?.(sharePath);
+    }
   };
 
   if (loading) {
@@ -360,7 +500,7 @@ export function DetailPage({
   const metadataParts: string[] = [];
   if (meta.type) metadataParts.push(meta.type);
   if (meta.rating) metadataParts.push(`Rating ${meta.rating}`);
-  if (meta.imdbId) metadataParts.push(`IMDb ${meta.imdbId}`);
+  if (resolvedImdbId) metadataParts.push(`IMDb ${resolvedImdbId}`);
   metadataParts.push(`Provider ${provider}`);
 
   const activeEpisodes = activeGroup?.episodesLink
@@ -519,35 +659,58 @@ export function DetailPage({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() =>
-                  onToggleWatchlist({
-                    provider,
-                    link,
-                    title: displayTitle,
-                    image: posterUrl,
-                    type: meta.type,
-                  })
-                }
-                className={`inline-flex items-center gap-2 px-4 h-10 text-sm font-medium rounded-xl transition-colors cursor-pointer ${
-                  inWatchlist
-                    ? 'bg-[#163052] text-[#CBE3FF] border border-[#A8C7FA]/30'
-                    : 'bg-[#161A22] text-[#ECEFF4] border border-white/[0.08] hover:bg-[#1E232E]'
-                }`}
-              >
-                {inWatchlist ? (
-                  <>
-                    <BookmarkCheck className="w-4 h-4 text-[#A8C7FA]" aria-hidden="true" />
-                    <span>Tersimpan di Daftar Saya</span>
-                  </>
-                ) : (
-                  <>
-                    <Bookmark className="w-4 h-4" aria-hidden="true" />
-                    <span>Simpan ke Daftar Saya</span>
-                  </>
-                )}
-              </button>
+              {effectiveLink && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleWatchlist({
+                      provider,
+                      link: effectiveLink,
+                      title: displayTitle,
+                      image: posterUrl,
+                      type: meta.type,
+                    })
+                  }
+                  className={`inline-flex items-center gap-2 px-4 h-10 text-sm font-medium rounded-xl transition-colors cursor-pointer ${
+                    inWatchlist
+                      ? 'bg-[#163052] text-[#CBE3FF] border border-[#A8C7FA]/30'
+                      : 'bg-[#161A22] text-[#ECEFF4] border border-white/[0.08] hover:bg-[#1E232E]'
+                  }`}
+                >
+                  {inWatchlist ? (
+                    <>
+                      <BookmarkCheck className="w-4 h-4 text-[#A8C7FA]" aria-hidden="true" />
+                      <span>Tersimpan di Daftar Saya</span>
+                    </>
+                  ) : (
+                    <>
+                      <Bookmark className="w-4 h-4" aria-hidden="true" />
+                      <span>Simpan ke Daftar Saya</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {resolvedImdbId && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLink()}
+                  title={`Salin link /title/${resolvedImdbId}`}
+                  className="inline-flex items-center gap-2 px-3.5 h-10 text-sm font-medium rounded-xl bg-[#161A22] text-[#A6AEBE] hover:text-[#ECEFF4] border border-white/[0.08] hover:bg-[#1E232E] transition-colors cursor-pointer"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="w-4 h-4 text-[#A8C7FA]" aria-hidden="true" />
+                      <span className="text-[#ECEFF4]">Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-4 h-4" aria-hidden="true" />
+                      <span className="font-mono text-xs">/title/{resolvedImdbId}</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -739,10 +902,19 @@ export function DetailPage({
         )}
 
         {linkList.length === 0 ? (
-          <EmptyState
-            title="Belum ada sumber pemutaran"
-            description="Provider tidak mengembalikan linkList untuk konten ini."
-          />
+          !matchedInProvider ? (
+            <EmptyState
+              title="Belum tersedia di provider aktif"
+              description={`Judul "${displayTitle}" (${resolvedImdbId || 'IMDb'}) belum ditemukan di provider ${provider}. Coba ganti provider di bagian atas atau cari langsung di halaman Pencarian.`}
+              actionLabel={`Cari "${displayTitle}"`}
+              onAction={() => onNavigate({ view: 'search', initialQuery: displayTitle })}
+            />
+          ) : (
+            <EmptyState
+              title="Belum ada sumber pemutaran"
+              description="Provider tidak mengembalikan linkList untuk konten ini."
+            />
+          )
         ) : (
           <div className="space-y-6">
             {/* Direct Links inside Selected Group */}

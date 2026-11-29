@@ -166,6 +166,15 @@ export interface MetaResponse {
   meta: Info;
 }
 
+export interface TitleByImdbResponse {
+  ok: true;
+  imdbId: string;
+  provider: string;
+  link: string;
+  matchedInProvider: boolean;
+  meta: Info;
+}
+
 export interface EpisodesResponse {
   ok: true;
   provider: string;
@@ -252,13 +261,31 @@ export const providerAdapter = {
   getMeta(params: {
     provider: string;
     link: string;
+    title?: string;
     signal?: AbortSignal;
   }): Promise<MetaResponse> {
     const qs = new URLSearchParams({
       provider: params.provider,
       link: params.link,
     });
+    if (params.title) {
+      qs.set('title', params.title);
+    }
     return requestJson<MetaResponse>(`/api/meta?${qs.toString()}`, { signal: params.signal });
+  },
+
+  resolveTitleByImdb(params: {
+    imdbId: string;
+    provider: string;
+    signal?: AbortSignal;
+  }): Promise<TitleByImdbResponse> {
+    const qs = new URLSearchParams({
+      provider: params.provider,
+    });
+    return requestJson<TitleByImdbResponse>(
+      `/api/title/${encodeURIComponent(params.imdbId)}?${qs.toString()}`,
+      { signal: params.signal }
+    );
   },
 
   getEpisodes(params: {

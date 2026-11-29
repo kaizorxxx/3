@@ -10,8 +10,15 @@ import { SearchPage } from './pages/SearchPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WatchPage } from './pages/WatchPage';
 import { providerAdapter } from './services/providerAdapter';
+import {
+  buildUrlForRoute,
+  getContentMappingByImdb,
+  getImdbByContentLink,
+  normalizeImdbId,
+  parseLocationToRoute,
+  readStoredProviderId,
+} from './services/titleRouting';
 import { useValoraLibrary } from './stores/libraryStore';
-import { normalizeCastCode } from './types/cast';
 import type {
   AppRoute,
   ProviderSummary,
@@ -20,16 +27,42 @@ import type {
 
 function resolveInitialRoute(): AppRoute {
   if (typeof window === 'undefined') return { view: 'home' };
-  const params = new URLSearchParams(window.location.search);
-  if (params.has('cast')) {
-    const rawCode = params.get('cast') || '';
-    const normalized = normalizeCastCode(rawCode);
-    return {
-      view: 'cast-receiver',
-      code: normalized.length >= 4 ? normalized : undefined,
-    };
+  return parseLocationToRoute(
+    window.location,
+    readStoredProviderId(),
+    window.history.state
+  );
+}
+
+function enrichRouteWithCachedImdb(route: AppRoute): AppRoute {
+  if (route.view === 'detail') {
+    const imdbId =
+      normalizeImdbId(route.imdbId) || getImdbByContentLink(route.provider, route.link);
+    return imdbId ? { ...route, imdbId } : route;
   }
-  return { view: 'home' };
+  if (route.view === 'watch') {
+    const imdbId =
+      normalizeImdbId(route.imdbId) ||
+      getImdbByContentLink(route.provider, route.contentLink);
+    return imdbId ? { ...route, imdbId } : route;
+  }
+  return route;
+}
+
+function syncBrowserUrl(route: AppRoute, mode: 'push' | 'replace'): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const nextUrl = buildUrlForRoute(route);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    const state = { valoraRoute: route };
+    if (mode === 'push' && nextUrl !== currentUrl) {
+      window.history.pushState(state, '', nextUrl);
+    } else {
+      window.history.replaceState(state, '', nextUrl);
+    }
+  } catch {
+    // Ignore history API errors inside restricted sandbox environments
+  }
 }
 
 export default function App() {
@@ -109,8 +142,41 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const navigate = useCallback((next: AppRoute) => {
+  // Stamp initial history state and keep SPA synced with browser Back/Forward
+  useEffect(() => {
+    syncBrowserUrl(currentRoute, 'replace');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      const parsed = parseLocationToRoute(
+        window.location,
+        library.savedProviderId,
+        event.state
+      );
+      setRouteStack([parsed]);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [library.savedProviderId]);
+
+  // Keep browser tab title aligned with current film/page
+  useEffect(() => {
+    if (currentRoute.view === 'detail' || currentRoute.view === 'watch') {
+      const label = currentRoute.title || currentRoute.imdbId;
+      document.title = label ? `${label} · Simply` : 'Simply';
+    } else {
+      document.title = 'Simply';
+    }
+  }, [currentRoute]);
+
+  const navigate = useCallback((rawNext: AppRoute) => {
+    const next = enrichRouteWithCachedImdb(rawNext);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    syncBrowserUrl(next, 'push');
     setRouteStack((prev) => {
       // Top-level tabs reset navigation stack cleanly
       if (
@@ -130,8 +196,55 @@ export default function App() {
 
   const goBack = useCallback(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    setRouteStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : [{ view: 'home' }]));
+    setRouteStack((prev) => {
+      const nextStack = prev.length > 1 ? prev.slice(0, -1) : [{ view: 'home' as const }];
+      const target = nextStack[nextStack.length - 1];
+      syncBrowserUrl(target, 'replace');
+      return nextStack;
+    });
   }, []);
+
+  const handleResolvedTitle = useCallback(
+    (payload: {
+      provider: string;
+      link: string;
+      imdbId?: string;
+      title?: string;
+      image?: string;
+    }) => {
+      setRouteStack((prev) => {
+        if (prev.length === 0) return prev;
+        const top = prev[prev.length - 1];
+        if (top.view !== 'detail') return prev;
+
+        const nextImdb = normalizeImdbId(payload.imdbId) || top.imdbId;
+        const nextLink = payload.link || top.link;
+        const nextTitle = payload.title || top.title;
+        const nextImage = payload.image || top.image;
+
+        const changed =
+          top.imdbId !== nextImdb ||
+          top.link !== nextLink ||
+          top.title !== nextTitle ||
+          top.image !== nextImage ||
+          top.provider !== payload.provider;
+
+        const updated: AppRoute = {
+          ...top,
+          provider: payload.provider,
+          link: nextLink,
+          imdbId: nextImdb,
+          title: nextTitle,
+          image: nextImage,
+        };
+
+        syncBrowserUrl(updated, 'replace');
+        if (!changed) return prev;
+        return [...prev.slice(0, -1), updated];
+      });
+    },
+    []
+  );
 
   const activeProviderId =
     providers.find((p) => p.id === library.savedProviderId)?.id ||
@@ -146,6 +259,22 @@ export default function App() {
       if (found) {
         showToast(`Provider aktif diubah ke ${found.name}`);
       }
+
+      // If currently viewing an IMDb-identified detail page, seamlessly resolve it on the new provider
+      setRouteStack((prev) => {
+        const top = prev[prev.length - 1];
+        if (top?.view === 'detail' && top.imdbId && top.provider !== providerId) {
+          const cached = getContentMappingByImdb(top.imdbId, providerId);
+          const updated: AppRoute = {
+            ...top,
+            provider: providerId,
+            link: cached && cached.provider === providerId ? cached.link : '',
+          };
+          syncBrowserUrl(updated, 'replace');
+          return [...prev.slice(0, -1), updated];
+        }
+        return prev;
+      });
     },
     [library, providers, showToast]
   );
@@ -225,14 +354,23 @@ export default function App() {
         <DetailPage
           provider={currentRoute.provider}
           link={currentRoute.link}
+          imdbId={currentRoute.imdbId}
           fallbackTitle={currentRoute.title}
           fallbackImage={currentRoute.image}
-          inWatchlist={library.isInWatchlist(currentRoute.provider, currentRoute.link)}
+          inWatchlist={
+            currentRoute.link
+              ? library.isInWatchlist(currentRoute.provider, currentRoute.link)
+              : false
+          }
           onToggleWatchlist={(payload) => {
             const added = library.toggleWatchlist(payload);
             showToast(
               added ? 'Ditambahkan ke Watchlist.' : 'Dihapus dari Watchlist.'
             );
+          }}
+          onResolvedTitle={handleResolvedTitle}
+          onCopyShareLink={(path) => {
+            showToast(`Link ${path} berhasil disalin.`);
           }}
           onNavigate={navigate}
           onBack={goBack}
@@ -260,6 +398,7 @@ export default function App() {
                 provider: currentRoute.provider,
                 contentLink: currentRoute.contentLink,
                 playLink: nextItem.playLink,
+                imdbId: currentRoute.imdbId,
                 type: nextItem.type,
                 title: nextItem.title || currentRoute.title,
                 episodeTitle: nextItem.episodeTitle,
@@ -268,6 +407,7 @@ export default function App() {
                 episodeQueue: queue,
                 currentEpisodeIndex: nextIndex,
               };
+              syncBrowserUrl(nextRoute, 'replace');
               if (prev.length > 0 && prev[prev.length - 1].view === 'watch') {
                 return [...prev.slice(0, -1), nextRoute];
               }
@@ -287,6 +427,7 @@ export default function App() {
                 view: 'detail',
                 provider: currentRoute.provider,
                 link: currentRoute.contentLink,
+                imdbId: currentRoute.imdbId,
                 title: currentRoute.title,
                 image: currentRoute.image,
               });

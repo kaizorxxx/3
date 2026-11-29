@@ -84,6 +84,7 @@ export const searchQuerySchema = z.object({
 export const metaQuerySchema = z.object({
   provider: providerIdSchema.default('valorafilm'),
   link: z.string().trim().min(1, 'Parameter link wajib diisi').max(2048),
+  title: z.string().trim().max(300).optional(),
 });
 
 export const episodesQuerySchema = z.object({
@@ -97,6 +98,16 @@ export const streamsQuerySchema = z.object({
   link: z.string().trim().min(1, 'Parameter link wajib diisi').max(2048),
   contentLink: z.string().trim().max(2048).optional(),
   type: z.enum(['movie', 'series', 'episode', 'tv']).optional().default('movie'),
+});
+
+export const imdbIdParamSchema = z
+  .string()
+  .trim()
+  .regex(/^tt\d{5,12}$/i, 'Format IMDb ID tidak valid (contoh: tt13443470)')
+  .transform((value) => value.toLowerCase());
+
+export const titleLookupQuerySchema = z.object({
+  provider: providerIdSchema.default('valorafilm'),
 });
 
 /**

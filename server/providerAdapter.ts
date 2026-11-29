@@ -7,15 +7,25 @@ import {
   testDohResolution,
 } from './dnsResolver.ts';
 import {
+  buildFallbackInfoFromCinemeta,
+  deriveTitleFromLinkSlug,
+  extractImdbIdFromInfo,
+  fetchCinemetaByImdbId,
+  lookupImdbIdByTitle,
+  scoreProviderPostMatch,
+} from './imdbService.ts';
+import {
   catalogQuerySchema,
   createRateLimiter,
   episodesQuerySchema,
+  imdbIdParamSchema,
   isSafeProviderLink,
   metaQuerySchema,
   sanitizeImageUrl,
   sanitizeMediaUrl,
   searchQuerySchema,
   streamsQuerySchema,
+  titleLookupQuerySchema,
   TtlCache,
 } from './security.ts';
 import { providerRuntime, ProviderRuntimeError } from './providerRuntime.ts';
@@ -259,6 +269,34 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
   const rawCatalogCache = new TtlCache<CachedRawCatalog>(cacheTtlMs, 200);
   const rawSearchCache = new TtlCache<Post[]>(cacheTtlMs, 200);
   const rawMetaCache = new TtlCache<Info>(cacheTtlMs * 2, 200);
+  const imdbLinkCache = new TtlCache<{ provider: string; link: string }>(
+    Math.max(cacheTtlMs * 20, 60 * 60 * 1000),
+    1000
+  );
+
+  const enrichAndCacheMeta = async (
+    provider: string,
+    link: string,
+    rawInfo: Info,
+    titleHint?: string
+  ): Promise<Info> => {
+    const sanitized = sanitizeInfo(rawInfo);
+    let imdbId = extractImdbIdFromInfo(sanitized, link);
+    const lookupTitle =
+      sanitized.title ||
+      (titleHint && titleHint.trim()) ||
+      deriveTitleFromLinkSlug(link);
+    if (!imdbId && lookupTitle) {
+      imdbId = await lookupImdbIdByTitle(lookupTitle, sanitized.type);
+    }
+    const enriched: Info = imdbId ? { ...sanitized, imdbId } : sanitized;
+    rawMetaCache.set(`meta:${provider}:${link}`, enriched);
+    if (imdbId) {
+      imdbLinkCache.set(`${provider}:${imdbId}`, { provider, link });
+      imdbLinkCache.set(`any:${imdbId}`, { provider, link });
+    }
+    return enriched;
+  };
 
   // Explicit CORS middleware (strict origin allowlist)
   router.use((req: Request, res: Response, next) => {
@@ -534,15 +572,29 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
       return;
     }
 
-    const { provider, link } = parsed.data;
+    const { provider, link, title: titleHint } = parsed.data;
     const cacheKey = `meta:${provider}:${link}`;
 
     try {
       let meta = rawMetaCache.get(cacheKey);
       if (!meta) {
         const rawInfo = await runtime.getMeta({ providerId: provider, link });
-        meta = sanitizeInfo(rawInfo);
-        rawMetaCache.set(cacheKey, meta);
+        meta = await enrichAndCacheMeta(provider, link, rawInfo, titleHint);
+      } else if (!meta.imdbId && (titleHint || link)) {
+        const lookupTitle =
+          meta.title || (titleHint && titleHint.trim()) || deriveTitleFromLinkSlug(link);
+        if (lookupTitle) {
+          const lateImdb = await lookupImdbIdByTitle(lookupTitle, meta.type);
+          if (lateImdb) {
+            meta = { ...meta, imdbId: lateImdb };
+            rawMetaCache.set(cacheKey, meta);
+            imdbLinkCache.set(`${provider}:${lateImdb}`, { provider, link });
+            imdbLinkCache.set(`any:${lateImdb}`, { provider, link });
+          }
+        }
+      } else if (meta.imdbId) {
+        imdbLinkCache.set(`${provider}:${meta.imdbId}`, { provider, link });
+        imdbLinkCache.set(`any:${meta.imdbId}`, { provider, link });
       }
 
       res.json({
@@ -553,6 +605,202 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
       });
     } catch (error) {
       handleApiError(res, error, `GET /api/meta (${provider})`);
+    }
+  });
+
+  // Direct IMDb title resolution endpoint for shareable /title/tt13443470 URLs
+  router.get('/title/:imdbId', async (req: Request, res: Response) => {
+    const parsedId = imdbIdParamSchema.safeParse(req.params.imdbId);
+    if (!parsedId.success) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_IMDB_ID',
+        message: parsedId.error.issues[0]?.message || 'Format IMDb ID tidak valid.',
+      });
+      return;
+    }
+
+    const parsedQuery = titleLookupQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_INPUT',
+        message: parsedQuery.error.issues[0]?.message || 'Parameter provider tidak valid.',
+      });
+      return;
+    }
+
+    const imdbId = parsedId.data;
+    const { provider } = parsedQuery.data;
+
+    try {
+      // 1. Fast path: already mapped for this provider
+      const cachedMapping = imdbLinkCache.get(`${provider}:${imdbId}`);
+      if (cachedMapping && isSafeProviderLink(cachedMapping.link)) {
+        const metaCacheKey = `meta:${provider}:${cachedMapping.link}`;
+        let meta = rawMetaCache.get(metaCacheKey);
+        if (!meta) {
+          const rawInfo = await runtime.getMeta({
+            providerId: provider,
+            link: cachedMapping.link,
+          });
+          meta = await enrichAndCacheMeta(provider, cachedMapping.link, rawInfo);
+        }
+        const normalizedMeta: Info = meta.imdbId ? meta : { ...meta, imdbId };
+        res.json({
+          ok: true,
+          imdbId,
+          provider,
+          link: cachedMapping.link,
+          matchedInProvider: true,
+          meta: normalizedMeta,
+        });
+        return;
+      }
+
+      // 2. Fetch official title metadata from Cinemeta using the IMDb ID
+      const cinemeta = await fetchCinemetaByImdbId(imdbId);
+      if (!cinemeta) {
+        res.status(404).json({
+          ok: false,
+          code: 'IMDB_NOT_FOUND',
+          message: `Judul dengan IMDb ID ${imdbId} tidak ditemukan.`,
+        });
+        return;
+      }
+
+      // 3. Special native-IMDb provider (Torrentio accepts IMDb payload directly)
+      if (provider.toLowerCase() === 'torrentio') {
+        try {
+          const directLink = JSON.stringify({ imdbId, type: cinemeta.type });
+          const rawInfo = await runtime.getMeta({ providerId: provider, link: directLink });
+          const meta = await enrichAndCacheMeta(provider, directLink, {
+            ...rawInfo,
+            imdbId,
+          });
+          res.json({
+            ok: true,
+            imdbId,
+            provider,
+            link: directLink,
+            matchedInProvider: true,
+            meta: { ...meta, imdbId },
+          });
+          return;
+        } catch {
+          // Fall through to Cinemeta fallback below
+        }
+      }
+
+      // 4. Search the requested provider using the canonical IMDb title
+      let matchedLink = '';
+      let matchedMeta: Info | null = null;
+
+      try {
+        const rawPosts = await runtime.getSearchPosts({
+          providerId: provider,
+          searchQuery: cinemeta.name,
+          page: 1,
+        });
+
+        const sanitizedPosts = rawPosts
+          .map((p) => sanitizePost(p, provider))
+          .filter((p): p is Post => p !== null);
+
+        const ranked = sanitizedPosts
+          .map((post) => ({
+            post,
+            score: scoreProviderPostMatch(post, {
+              title: cinemeta.name,
+              year: cinemeta.year,
+              type: cinemeta.type,
+            }),
+          }))
+          .filter((item) => item.score >= 45)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 3);
+
+        let fallbackCandidate: { link: string; meta: Info; score: number } | null = null;
+
+        for (const candidate of ranked) {
+          try {
+            const rawInfo = await runtime.getMeta({
+              providerId: provider,
+              link: candidate.post.link,
+            });
+            const sanitized = sanitizeInfo(rawInfo);
+            const extractedId = extractImdbIdFromInfo(sanitized, candidate.post.link);
+
+            if (extractedId === imdbId) {
+              matchedLink = candidate.post.link;
+              matchedMeta = { ...sanitized, imdbId };
+              break;
+            }
+
+            // Only keep as title-match fallback if it didn't conflict with another IMDb ID
+            if (
+              !extractedId &&
+              candidate.score >= 70 &&
+              (!fallbackCandidate || candidate.score > fallbackCandidate.score)
+            ) {
+              fallbackCandidate = {
+                link: candidate.post.link,
+                meta: {
+                  ...sanitized,
+                  imdbId,
+                  poster: sanitized.poster || cinemeta.poster || '',
+                  image: sanitized.image || cinemeta.background || cinemeta.poster || '',
+                  synopsis: sanitized.synopsis || cinemeta.description || undefined,
+                  rating: sanitized.rating || cinemeta.imdbRating || undefined,
+                  tags: sanitized.tags && sanitized.tags.length > 0
+                    ? sanitized.tags
+                    : cinemeta.genres || cinemeta.genre,
+                  cast: sanitized.cast && sanitized.cast.length > 0 ? sanitized.cast : cinemeta.cast,
+                },
+                score: candidate.score,
+              };
+            }
+          } catch {
+            // Try next candidate
+          }
+        }
+
+        if (!matchedMeta && fallbackCandidate) {
+          matchedLink = fallbackCandidate.link;
+          matchedMeta = fallbackCandidate.meta;
+        }
+      } catch {
+        // Provider search failed or unsupported; return Cinemeta metadata gracefully below
+      }
+
+      if (matchedMeta && matchedLink) {
+        rawMetaCache.set(`meta:${provider}:${matchedLink}`, matchedMeta);
+        imdbLinkCache.set(`${provider}:${imdbId}`, { provider, link: matchedLink });
+        imdbLinkCache.set(`any:${imdbId}`, { provider, link: matchedLink });
+
+        res.json({
+          ok: true,
+          imdbId,
+          provider,
+          link: matchedLink,
+          matchedInProvider: true,
+          meta: matchedMeta,
+        });
+        return;
+      }
+
+      // 5. Film exists on IMDb/Cinemeta, but not found on the current provider
+      const fallbackInfo = sanitizeInfo(buildFallbackInfoFromCinemeta(cinemeta));
+      res.json({
+        ok: true,
+        imdbId,
+        provider,
+        link: '',
+        matchedInProvider: false,
+        meta: { ...fallbackInfo, imdbId },
+      });
+    } catch (error) {
+      handleApiError(res, error, `GET /api/title/${imdbId} (${provider})`);
     }
   });
 

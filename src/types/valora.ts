@@ -164,12 +164,20 @@ export type AppRoute =
   | { view: 'home' }
   | { view: 'catalog'; filter?: string; label?: string }
   | { view: 'search'; initialQuery?: string }
-  | { view: 'detail'; provider: string; link: string; title?: string; image?: string }
+  | {
+      view: 'detail';
+      provider: string;
+      link: string;
+      imdbId?: string;
+      title?: string;
+      image?: string;
+    }
   | {
       view: 'watch';
       provider: string;
       contentLink: string;
       playLink: string;
+      imdbId?: string;
       type: 'movie' | 'series';
       title: string;
       episodeTitle?: string;

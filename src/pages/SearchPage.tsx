@@ -17,6 +17,7 @@ import {
   ProviderSetupNotice,
 } from '../components/states/StateViews';
 import { AdapterError, providerAdapter } from '../services/providerAdapter';
+import { getContentMappingByImdb } from '../services/titleRouting';
 import type {
   AppRoute,
   Info,
@@ -50,6 +51,15 @@ interface SearchPageProps {
 
 function makePostKey(providerId: string, post: Post): string {
   return `${post.provider || providerId}::${post.link}`;
+}
+
+function extractDirectImdbInput(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  const direct = trimmed.match(/^tt\d{5,12}$/i);
+  if (direct) return direct[0].toLowerCase();
+  const fromUrl = trimmed.match(/imdb\.com\/title\/(tt\d{5,12})/i);
+  if (fromUrl?.[1]) return fromUrl[1].toLowerCase();
+  return undefined;
 }
 
 export function SearchPage({
@@ -262,6 +272,19 @@ export function SearchPage({
 
   const executeSearchImmediately = (query: string) => {
     const trimmed = query.trim();
+    const directImdbId = extractDirectImdbInput(trimmed);
+    if (directImdbId) {
+      const cached = getContentMappingByImdb(directImdbId, activeProviderId);
+      onNavigate({
+        view: 'detail',
+        provider: activeProviderId,
+        link: cached && cached.provider === activeProviderId ? cached.link : '',
+        imdbId: directImdbId,
+        title: cached?.title,
+        image: cached?.image,
+      });
+      return;
+    }
     setInputValue(trimmed);
     setDebouncedQuery(trimmed);
     setPage(1);
