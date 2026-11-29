@@ -3,6 +3,8 @@ import type {
   AdminModerationRecord,
   CatalogItem,
   ContentFlag,
+  DohProvider,
+  DohTestResult,
   EpisodeLink,
   Info,
   ModerationStatus,
@@ -12,6 +14,28 @@ import type {
   SafeStream,
 } from '../types/valora';
 import { buildApiUrl, resolveMediaUrl } from './apiConfig';
+
+const PREFS_STORAGE_KEY = 'valora_player_prefs_v1';
+
+function readStoredDohHeaders(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as { dohProvider?: string; customDohUrl?: string };
+    const provider = typeof parsed.dohProvider === 'string' ? parsed.dohProvider.trim() : 'off';
+    if (!provider || provider === 'off') return {};
+    const out: Record<string, string> = {
+      'X-Valora-DoH-Provider': provider,
+    };
+    if (provider === 'custom' && typeof parsed.customDohUrl === 'string' && parsed.customDohUrl.trim()) {
+      out['X-Valora-DoH-Url'] = parsed.customDohUrl.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 export class AdapterError extends Error {
   public readonly code: string;
@@ -37,11 +61,14 @@ async function requestJson<T>(
     method?: 'GET' | 'POST';
     body?: unknown;
     token?: string;
+    extraHeaders?: Record<string, string>;
     signal?: AbortSignal;
   } = {}
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...readStoredDohHeaders(),
+    ...options.extraHeaders,
   };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
@@ -318,6 +345,30 @@ export const providerAdapter = {
       method: 'POST',
       body: { items },
       signal,
+    });
+  },
+
+  testDoh(options?: {
+    provider?: DohProvider;
+    customUrl?: string;
+    domain?: string;
+    signal?: AbortSignal;
+  }): Promise<{ ok: true; result: DohTestResult }> {
+    const qs = new URLSearchParams();
+    if (options?.domain) {
+      qs.set('domain', options.domain);
+    }
+    const extraHeaders: Record<string, string> = {};
+    if (options?.provider) {
+      extraHeaders['X-Valora-DoH-Provider'] = options.provider;
+      if (options.provider === 'custom' && options.customUrl?.trim()) {
+        extraHeaders['X-Valora-DoH-Url'] = options.customUrl.trim();
+      }
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{ ok: true; result: DohTestResult }>(`/api/network/doh-test${suffix}`, {
+      extraHeaders,
+      signal: options?.signal,
     });
   },
 };

@@ -7,6 +7,11 @@ import {
 } from './streamAllowlist.js';
 import { handleMediaRelay, mediaRegistry } from './mediaRelay.ts';
 import {
+  parseDohConfigFromHeaders,
+  runWithDohConfig,
+  testDohResolution,
+} from './dnsResolver.ts';
+import {
   adminActionBodySchema,
   adminEmergencyBlockSchema,
   adminModerationListQuerySchema,
@@ -304,7 +309,7 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Range, Content-Type, Accept, Origin, X-Requested-With, Authorization'
+      'Range, Content-Type, Accept, Origin, X-Requested-With, Authorization, X-Valora-DoH-Provider, X-Valora-DoH-Url'
     );
     res.setHeader(
       'Access-Control-Expose-Headers',
@@ -321,7 +326,8 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
       return;
     }
 
-    next();
+    const dohConfig = parseDohConfigFromHeaders(req.headers);
+    runWithDohConfig(dohConfig, () => next());
   });
 
   // JSON body parser for POST endpoints (bounded to 64 KiB)
@@ -376,6 +382,19 @@ export function createProviderAdapterRouter(deps: ProviderAdapterRouterDeps = {}
       service: 'valora-film-web-adapter',
       timestamp: new Date().toISOString(),
       runtime: status,
+    });
+  });
+
+  router.get('/network/doh-test', async (req: Request, res: Response) => {
+    const dohConfig = parseDohConfigFromHeaders(req.headers);
+    const domain =
+      typeof req.query.domain === 'string' && req.query.domain.trim()
+        ? req.query.domain.trim()
+        : 'cloudflare.com';
+    const result = await testDohResolution(dohConfig, domain);
+    res.json({
+      ok: true,
+      result,
     });
   });
 

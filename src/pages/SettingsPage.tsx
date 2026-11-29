@@ -1,11 +1,61 @@
-import React, { useMemo } from 'react';
-import { RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { CheckCircle2, Globe, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { detectBrowserPlaybackCapabilities } from '../services/playback';
+import { providerAdapter } from '../services/providerAdapter';
 import type {
+  DohProvider,
+  DohTestResult,
   PlayerPreferences,
   ProviderSummary,
   RuntimeStatus,
 } from '../types/valora';
+
+const DOH_OPTIONS: Array<{
+  id: DohProvider;
+  label: string;
+  subtitle: string;
+  endpoint?: string;
+}> = [
+  {
+    id: 'off',
+    label: 'Nonaktif (Off)',
+    subtitle: 'Gunakan DNS bawaan sistem / server',
+  },
+  {
+    id: 'cloudflare',
+    label: 'Cloudflare (1.1.1.1)',
+    subtitle: 'Cepat & fokus privasi',
+    endpoint: 'https://cloudflare-dns.com/dns-query',
+  },
+  {
+    id: 'google',
+    label: 'Google (8.8.8.8)',
+    subtitle: 'Resolusi global yang stabil',
+    endpoint: 'https://dns.google/resolve',
+  },
+  {
+    id: 'adguard',
+    label: 'AdGuard DNS',
+    subtitle: 'DNS terenkripsi dengan proteksi iklan/tracker',
+    endpoint: 'https://dns.adguard-dns.com/resolve',
+  },
+  {
+    id: 'custom',
+    label: 'Custom DoH',
+    subtitle: 'Masukkan URL endpoint DNS-over-HTTPS (JSON) sendiri',
+  },
+];
+
+function isValidHttpsUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
 interface SettingsPageProps {
   runtimeStatus: RuntimeStatus | null;
@@ -39,6 +89,33 @@ export function SettingsPage({
   onOpenAdminModeration,
 }: SettingsPageProps) {
   const caps = useMemo(() => detectBrowserPlaybackCapabilities(), []);
+  const [testingDoh, setTestingDoh] = useState(false);
+  const [dohTestResult, setDohTestResult] = useState<DohTestResult | null>(null);
+  const [dohTestError, setDohTestError] = useState<string | null>(null);
+
+  const activeDohProvider: DohProvider = preferences.dohProvider ?? 'off';
+  const customDohUrl = preferences.customDohUrl ?? '';
+  const customUrlInvalid =
+    activeDohProvider === 'custom' && customDohUrl.trim().length > 0 && !isValidHttpsUrl(customDohUrl);
+
+  const handleTestDoh = async () => {
+    setTestingDoh(true);
+    setDohTestError(null);
+    setDohTestResult(null);
+    try {
+      const res = await providerAdapter.testDoh({
+        provider: activeDohProvider,
+        customUrl: customDohUrl,
+      });
+      setDohTestResult(res.result);
+    } catch (err) {
+      setDohTestError(
+        err instanceof Error ? err.message : 'Gagal menghubungi endpoint uji DNS di server.'
+      );
+    } finally {
+      setTestingDoh(false);
+    }
+  };
 
   const capabilityRows = [
     { label: 'HLS via hls.js (MediaSource Extensions)', supported: caps.hlsViaHlsJs },
@@ -129,6 +206,141 @@ export function SettingsPage({
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Networks — DNS over HTTPS (DoH) */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <Globe className="w-5 h-5 text-[#A8C7FA]" aria-hidden="true" />
+            <h2 className="font-display text-lg font-semibold text-[#E2E2E9]">
+              Networks
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleTestDoh}
+            disabled={
+              testingDoh ||
+              (activeDohProvider === 'custom' && !isValidHttpsUrl(customDohUrl))
+            }
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-full bg-[#272B33] text-[#E2E2E9] hover:bg-[#32363F] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${testingDoh ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>{testingDoh ? 'Menguji DNS...' : 'Uji Koneksi DNS'}</span>
+          </button>
+        </div>
+
+        <div className="rounded-3xl border border-white/[0.08] bg-[#191C22] mui-elevation-1 p-5 space-y-5">
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-[#E2E2E9]">DNS over HTTPS (DoH)</p>
+            <p className="text-xs text-[#8E9099] leading-relaxed">
+              Mengenkripsi lookup DNS pada sisi server saat menghubungi domain provider film agar tidak terhambat pemblokiran DNS ISP. Permintaan lintas-origin (CORS) tetap ditangani oleh backend API adapter.
+            </p>
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label="Pilih provider DNS over HTTPS"
+            className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+          >
+            {DOH_OPTIONS.map((option) => {
+              const selected = activeDohProvider === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => {
+                    onUpdatePreferences({ dohProvider: option.id });
+                    setDohTestResult(null);
+                    setDohTestError(null);
+                  }}
+                  className={`text-left rounded-2xl border px-4 py-3 transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-[#A8C7FA] bg-[#004A77]/35 text-[#E2E2E9]'
+                      : 'border-white/[0.08] bg-[#1D2026] text-[#C4C6D0] hover:bg-[#272B33]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-[#E2E2E9]">{option.label}</span>
+                    <span
+                      aria-hidden="true"
+                      className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                        selected ? 'border-[#A8C7FA]' : 'border-[#8E9099]'
+                      }`}
+                    >
+                      {selected && <span className="w-2 h-2 rounded-full bg-[#A8C7FA]" />}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#8E9099] mt-1">{option.subtitle}</p>
+                  {option.endpoint && (
+                    <p className="text-[11px] font-mono text-[#8E9099]/90 mt-1 truncate">
+                      {option.endpoint}
+                    </p>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {activeDohProvider === 'custom' && (
+            <div className="pt-2 space-y-2">
+              <label htmlFor="custom-doh-url" className="block text-xs font-medium text-[#C4C6D0]">
+                Custom DoH Endpoint URL (HTTPS JSON API)
+              </label>
+              <input
+                id="custom-doh-url"
+                type="url"
+                value={customDohUrl}
+                onChange={(e) => {
+                  onUpdatePreferences({ customDohUrl: e.target.value });
+                  setDohTestResult(null);
+                  setDohTestError(null);
+                }}
+                placeholder="https://dns.quad9.net:5053/dns-query"
+                className="w-full bg-[#1D2026] border border-[#44474F] text-sm font-mono text-[#E2E2E9] placeholder:text-[#8E9099]/60 rounded-xl px-3.5 py-2.5 focus:outline-none focus:border-[#A8C7FA]"
+              />
+              {customUrlInvalid ? (
+                <p className="text-xs text-[#FFB4AB]">
+                  URL harus menggunakan protokol https:// dan domain publik yang valid.
+                </p>
+              ) : (
+                <p className="text-xs text-[#8E9099]">
+                  Harus mendukung parameter DoH JSON (<code className="text-[#C4C6D0]">?name=...&amp;type=A</code> dengan header <code className="text-[#C4C6D0]">Accept: application/dns-json</code>).
+                </p>
+              )}
+            </div>
+          )}
+
+          {(dohTestResult || dohTestError) && (
+            <div
+              className={`rounded-2xl border px-4 py-3 text-xs leading-relaxed flex items-start gap-2.5 ${
+                dohTestResult?.ok
+                  ? 'border-[#81C995]/30 bg-[#81C995]/10 text-[#C4EED0]'
+                  : 'border-[#FFB4AB]/30 bg-[#4A191F]/60 text-[#FFB4AB]'
+              }`}
+            >
+              {dohTestResult?.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#81C995]" aria-hidden="true" />
+              ) : (
+                <XCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#FFB4AB]" aria-hidden="true" />
+              )}
+              <div className="space-y-1 min-w-0">
+                <p className="font-medium">
+                  {dohTestError || dohTestResult?.message}
+                </p>
+                {dohTestResult && dohTestResult.addresses.length > 0 && (
+                  <p className="font-mono text-[11px] opacity-90 break-all">
+                    IP: {dohTestResult.addresses.join(', ')}
+                    {dohTestResult.endpoint ? ` · ${dohTestResult.endpoint}` : ''}
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </div>

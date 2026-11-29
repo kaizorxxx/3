@@ -20,6 +20,8 @@ const DEFAULT_PREFS: PlayerPreferences = {
   autoplay: false,
   defaultMuted: false,
   preferredSubtitleLang: 'id',
+  dohProvider: 'off',
+  customDohUrl: '',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -51,9 +53,10 @@ export function useValoraLibrary() {
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(() =>
     readStorage<ContinueWatchingItem[]>(CONTINUE_KEY, [])
   );
-  const [preferences, setPreferences] = useState<PlayerPreferences>(() =>
-    readStorage<PlayerPreferences>(PREFS_KEY, DEFAULT_PREFS)
-  );
+  const [preferences, setPreferences] = useState<PlayerPreferences>(() => ({
+    ...DEFAULT_PREFS,
+    ...readStorage<Partial<PlayerPreferences>>(PREFS_KEY, {}),
+  }));
   const [savedProviderId, setSavedProviderId] = useState<string>(() =>
     readStorage<string>(PROVIDER_KEY, 'valorafilm')
   );

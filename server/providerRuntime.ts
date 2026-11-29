@@ -2,8 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
 import { pathToFileURL } from 'url';
-import axios from 'axios';
 import * as cheerio from 'cheerio';
+import { getDohAwareAxios } from './dnsResolver.ts';
 import { resolveConfinedPath } from './security.ts';
 import type {
   CatalogItem,
@@ -331,6 +331,7 @@ export class ProviderRuntime {
 
     const headerCandidates = [
       resolveConfinedPath(baseDir, 'dist', 'headers.js'),
+      resolveConfinedPath(baseDir, 'dist', 'headers.cjs'),
       resolveConfinedPath(baseDir, 'providers', 'headers.ts'),
       resolveConfinedPath(baseDir, 'providers', 'headers.js'),
     ];
@@ -359,7 +360,7 @@ export class ProviderRuntime {
 
     this.contextNotes = notes;
     this.cachedContext = {
-      axios,
+      axios: getDohAwareAxios(),
       cheerio,
       commonHeaders,
       Aes: {},

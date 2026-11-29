@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { performance } from 'perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
@@ -120,7 +121,9 @@ export class ModerationRepository {
 
   constructor(dbPath?: string) {
     const defaultDataDir = path.resolve(process.cwd(), 'data');
+    const bundledDbPath = path.join(defaultDataDir, 'content_safety.db');
     let resolvedDbPath: string;
+
     if (dbPath === ':memory:') {
       resolvedDbPath = ':memory:';
     } else if (dbPath) {
@@ -130,12 +133,23 @@ export class ModerationRepository {
       }
       fs.mkdirSync(path.dirname(confined), { recursive: true });
       resolvedDbPath = confined;
+    } else if (process.env.VERCEL === '1') {
+      resolvedDbPath = this.prepareServerlessTempDb(bundledDbPath);
     } else {
-      fs.mkdirSync(defaultDataDir, { recursive: true });
-      resolvedDbPath = path.join(defaultDataDir, 'content_safety.db');
+      try {
+        fs.mkdirSync(defaultDataDir, { recursive: true });
+        fs.accessSync(defaultDataDir, fs.constants.W_OK);
+        resolvedDbPath = bundledDbPath;
+      } catch {
+        resolvedDbPath = this.prepareServerlessTempDb(bundledDbPath);
+      }
     }
 
-    this.db = new DatabaseSync(resolvedDbPath);
+    try {
+      this.db = new DatabaseSync(resolvedDbPath);
+    } catch {
+      this.db = new DatabaseSync(':memory:');
+    }
     this.initAndMigrateSchema();
 
     this.stmtUpsertPending = this.db.prepare(`
@@ -833,6 +847,18 @@ export class ModerationRepository {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  private prepareServerlessTempDb(bundledDbPath: string): string {
+    try {
+      const tmpDbPath = path.join(os.tmpdir(), 'valora_content_safety.db');
+      if (!fs.existsSync(tmpDbPath) && fs.existsSync(bundledDbPath)) {
+        fs.copyFileSync(bundledDbPath, tmpDbPath);
+      }
+      return tmpDbPath;
+    } catch {
+      return ':memory:';
     }
   }
 

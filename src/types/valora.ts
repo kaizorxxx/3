@@ -131,10 +131,25 @@ export interface DownloadItem {
   savedAt: number;
 }
 
+export type DohProvider = 'off' | 'cloudflare' | 'google' | 'adguard' | 'custom';
+
+export interface DohTestResult {
+  ok: boolean;
+  provider: DohProvider;
+  endpoint: string | null;
+  domain: string;
+  addresses: string[];
+  latencyMs: number;
+  fallbackUsed: boolean;
+  message: string;
+}
+
 export interface PlayerPreferences {
   autoplay: boolean;
   defaultMuted: boolean;
   preferredSubtitleLang: string;
+  dohProvider: DohProvider;
+  customDohUrl: string;
 }
 
 export type ModerationStatus =
