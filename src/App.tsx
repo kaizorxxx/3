@@ -323,7 +323,31 @@ export default function App() {
           episodeTitle={currentRoute.episodeTitle}
           image={currentRoute.image}
           resumeAt={currentRoute.resumeAt}
+          episodeQueue={currentRoute.episodeQueue}
+          currentEpisodeIndex={currentRoute.currentEpisodeIndex}
           preferences={library.preferences}
+          onPlayNextEpisode={(nextItem, nextIndex, queue) => {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            setRouteStack((prev) => {
+              const nextRoute: AppRoute = {
+                view: 'watch',
+                provider: currentRoute.provider,
+                contentLink: currentRoute.contentLink,
+                playLink: nextItem.playLink,
+                type: nextItem.type,
+                title: nextItem.title || currentRoute.title,
+                episodeTitle: nextItem.episodeTitle,
+                image: currentRoute.image,
+                resumeAt: 0,
+                episodeQueue: queue,
+                currentEpisodeIndex: nextIndex,
+              };
+              if (prev.length > 0 && prev[prev.length - 1].view === 'watch') {
+                return [...prev.slice(0, -1), nextRoute];
+              }
+              return [...prev, nextRoute];
+            });
+          }}
           onSaveProgress={library.savePlaybackProgress}
           onSaveDownload={(entry) => {
             library.addDownload(entry);

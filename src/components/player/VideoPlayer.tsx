@@ -12,10 +12,12 @@ import {
   RefreshCw,
   RotateCcw,
   RotateCw,
+  SkipForward,
   Subtitles,
   Tv,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { CastModal } from './CastModal';
 import {
@@ -46,6 +48,11 @@ interface VideoPlayerProps {
   image?: string;
   initialResumeSeconds?: number;
   preferences: PlayerPreferences;
+  nextEpisode?: {
+    title: string;
+    episodeTitle?: string;
+  };
+  onPlayNextEpisode?: () => void;
   onPlaybackProgress?: (positionSeconds: number, durationSeconds: number) => void;
   onDownloadStream?: (payload: {
     server: string;
@@ -56,6 +63,9 @@ interface VideoPlayerProps {
   onRetryStreams?: () => void;
 }
 
+const NEXT_EPISODE_LEAD_SECONDS = 600; // 10 minutes before end
+const AUTO_NEXT_COUNTDOWN_SECONDS = 60; // 1 minute post-roll countdown
+
 export function VideoPlayer({
   streams,
   title,
@@ -63,6 +73,8 @@ export function VideoPlayer({
   image,
   initialResumeSeconds = 0,
   preferences,
+  nextEpisode,
+  onPlayNextEpisode,
   onPlaybackProgress,
   onDownloadStream,
   onRetryStreams,
@@ -111,6 +123,9 @@ export function VideoPlayer({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [nextDismissed, setNextDismissed] = useState(false);
+  const [autoNextCountdown, setAutoNextCountdown] = useState<number | null>(null);
+  const autoNextTriggeredRef = useRef(false);
 
   // Cast / Transmisi state (Native Remote Playback + Cross-Device WebSocket Cast)
   const [castModalOpen, setCastModalOpen] = useState(false);
@@ -124,11 +139,14 @@ export function VideoPlayer({
   useEffect(() => {
     triedAutoIndicesRef.current = new Set([initialIndex]);
     manualSelectionRef.current = false;
+    autoNextTriggeredRef.current = false;
     setForcedHlsIndex(null);
     setDirectFallbackIndices({});
     setFailoverNotice(null);
+    setNextDismissed(false);
+    setAutoNextCountdown(null);
     setSelectedIndex(initialIndex);
-  }, [initialIndex, streams]);
+  }, [initialIndex, streams, episodeTitle]);
 
   const activeStream = streams[selectedIndex];
   const isUsingDirectFallback = Boolean(
@@ -311,6 +329,22 @@ export function VideoPlayer({
       tracks[i].mode = i === selectedSubtitleIdx ? 'showing' : 'disabled';
     }
   }, [selectedSubtitleIdx, activeStream]);
+
+  // Auto-advance countdown once video finishes (Netflix-style post-roll)
+  useEffect(() => {
+    if (autoNextCountdown === null) return;
+    if (autoNextCountdown <= 0) {
+      if (!autoNextTriggeredRef.current && onPlayNextEpisode) {
+        autoNextTriggeredRef.current = true;
+        onPlayNextEpisode();
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setAutoNextCountdown((prev) => (prev === null ? null : Math.max(0, prev - 1)));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [autoNextCountdown, onPlayNextEpisode]);
 
   // Track fullscreen changes
   useEffect(() => {
@@ -581,6 +615,46 @@ export function VideoPlayer({
       .filter((entry) => Boolean(entry.quality));
   }, [streams]);
 
+  // Netflix-style Next Episode running button window:
+  // Appears 10 minutes (600s) before end for standard episodes/movies,
+  // or scales cleanly to last 25% (min 60s) for shorter videos under 15 minutes.
+  const remainingSeconds = duration > 0 ? Math.max(0, duration - currentTime) : Number.POSITIVE_INFINITY;
+  const nextEpisodeWindowSeconds =
+    duration >= 900
+      ? NEXT_EPISODE_LEAD_SECONDS
+      : duration > 60
+        ? Math.min(NEXT_EPISODE_LEAD_SECONDS, Math.max(60, Math.round(duration * 0.25)))
+        : 0;
+  const isInNextEpisodeWindow = Boolean(
+    nextEpisode &&
+      onPlayNextEpisode &&
+      !nextDismissed &&
+      !playbackError &&
+      !isRemoteCastingActive &&
+      (autoNextCountdown !== null ||
+        (nextEpisodeWindowSeconds > 0 &&
+          currentTime > 5 &&
+          remainingSeconds <= nextEpisodeWindowSeconds))
+  );
+  const nextRunningProgressPct =
+    autoNextCountdown !== null
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            ((AUTO_NEXT_COUNTDOWN_SECONDS - autoNextCountdown) / AUTO_NEXT_COUNTDOWN_SECONDS) * 100
+          )
+        )
+      : nextEpisodeWindowSeconds > 0
+        ? Math.min(
+            100,
+            Math.max(
+              0,
+              ((nextEpisodeWindowSeconds - remainingSeconds) / nextEpisodeWindowSeconds) * 100
+            )
+          )
+        : 0;
+
   if (!activeStream || !compatibility) {
     return null;
   }
@@ -724,6 +798,12 @@ export function VideoPlayer({
             setFailoverNotice(null);
           }}
           onPause={() => setIsPlaying(false)}
+          onEnded={() => {
+            setIsPlaying(false);
+            if (nextEpisode && onPlayNextEpisode && !nextDismissed) {
+              setAutoNextCountdown(AUTO_NEXT_COUNTDOWN_SECONDS);
+            }
+          }}
           onWaiting={() => setIsBuffering(true)}
           onCanPlay={() => setIsBuffering(false)}
           onLoadedMetadata={(e) => {
@@ -972,6 +1052,75 @@ export function VideoPlayer({
           </div>
         )}
 
+        {/* Netflix-style Next Episode Running Button (10 min before end & 1 min post-roll countdown) */}
+        {isInNextEpisodeWindow && nextEpisode && onPlayNextEpisode && (
+          <div className="absolute right-4 sm:right-6 bottom-24 sm:bottom-28 z-20 max-w-[300px] sm:max-w-[340px]">
+            <div className="rounded-2xl bg-[#191C22]/92 backdrop-blur-md border border-white/[0.14] mui-elevation-3 p-3.5 space-y-2.5">
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-[#A8C7FA] uppercase tracking-wider">
+                    {autoNextCountdown !== null
+                      ? `Episode berikutnya dalam ${formatTime(autoNextCountdown)}`
+                      : `Episode Selanjutnya · Sisa ${formatTime(remainingSeconds)}`}
+                  </p>
+                  <p className="text-xs sm:text-sm font-semibold text-[#E2E2E9] truncate mt-0.5">
+                    {nextEpisode.episodeTitle || nextEpisode.title}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoNextCountdown(null);
+                    setNextDismissed(true);
+                  }}
+                  aria-label="Tutup saran episode berikutnya"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#8E9099] hover:text-[#E2E2E9] hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoNextCountdown(null);
+                    if (!autoNextTriggeredRef.current) {
+                      autoNextTriggeredRef.current = true;
+                      onPlayNextEpisode();
+                    }
+                  }}
+                  className="relative flex-1 overflow-hidden rounded-xl bg-[#272B33] hover:bg-[#32363F] border border-white/[0.12] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white transition-colors cursor-pointer"
+                >
+                  {/* Animated running progress fill */}
+                  <span
+                    aria-hidden="true"
+                    style={{ width: `${nextRunningProgressPct}%` }}
+                    className="absolute inset-y-0 left-0 bg-[#A8C7FA]/35 transition-[width] duration-500 ease-linear"
+                  />
+                  <span className="relative z-10 inline-flex items-center justify-center gap-2 w-full">
+                    <SkipForward className="w-4 h-4 fill-current text-[#A8C7FA]" aria-hidden="true" />
+                    <span>Episode Berikutnya</span>
+                  </span>
+                </button>
+
+                {autoNextCountdown !== null && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoNextCountdown(null);
+                      setNextDismissed(true);
+                    }}
+                    className="px-3 py-2.5 rounded-xl bg-[#1D2026] hover:bg-[#272B33] border border-white/[0.08] text-xs font-medium text-[#C4C6D0] transition-colors cursor-pointer shrink-0"
+                  >
+                    Batal
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Controls Bar */}
         {compatibility.supported && !playbackError && !isRemoteCastingActive && (
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-4 pb-3 pt-10">
@@ -1006,6 +1155,21 @@ export function VideoPlayer({
                 >
                   {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                 </button>
+
+                {nextEpisode && onPlayNextEpisode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoNextCountdown(null);
+                      onPlayNextEpisode();
+                    }}
+                    title={`Episode Berikutnya: ${nextEpisode.episodeTitle || nextEpisode.title}`}
+                    aria-label="Putar episode berikutnya"
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#E2E2E9] hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
+                  >
+                    <SkipForward className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
 
                 <button
                   type="button"

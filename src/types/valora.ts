@@ -209,6 +209,13 @@ export interface AdminAuditEntry {
   created_at: number;
 }
 
+export interface WatchQueueItem {
+  playLink: string;
+  title: string;
+  episodeTitle?: string;
+  type: 'movie' | 'series';
+}
+
 export type AppRoute =
   | { view: 'home' }
   | { view: 'catalog'; filter?: string; label?: string }
@@ -224,6 +231,8 @@ export type AppRoute =
       episodeTitle?: string;
       image?: string;
       resumeAt?: number;
+      episodeQueue?: WatchQueueItem[];
+      currentEpisodeIndex?: number;
     }
   | { view: 'mylist' }
   | { view: 'downloads' }
